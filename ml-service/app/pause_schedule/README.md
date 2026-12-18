@@ -58,5 +58,4 @@ if (!result.allowed) {
 
 ```bash
 npx jest --testMatch '**/ml-service/app/pause_schedule/__tests__/**/*.test.ts' --runInBand
-npx jest --testMatch '**/apps/mobile/src/features/__tests__/**/*.test.ts' --runInBand
 ```

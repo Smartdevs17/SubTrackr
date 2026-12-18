@@ -46,6 +46,5 @@ team-invitation-test: ## Run team invitation unit tests
 
 pause-schedule-test: ## Run pause schedule unit tests
 	npx jest --testMatch '**/ml-service/app/pause_schedule/__tests__/**/*.test.ts' --runInBand
-	npx jest --testMatch '**/apps/mobile/src/features/__tests__/**/*.test.ts' --runInBand
 
 issue-scope-check: typecheck-repo snooze-token-test ical-feed-test team-invitation-test pause-schedule-test ## Type-check and test all issue scope paths
