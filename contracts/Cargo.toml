@@ -15,6 +15,9 @@ members = [
     "access_control",
     "security",
     "recurring",
+    "libs/subtrackr-billing-math",
+    "libs/subtrackr-storage-core",
+    "libs/subtrackr-security-core",
 ]
 exclude = ["fuzz"]
 
@@ -29,5 +32,5 @@ codegen-units = 1
 lto = true
 
 [workspace.dependencies]
-soroban-sdk = "29.0.0"
+soroban-sdk = "30.0.0"
 arbitrary = { version = "1.3", features = ["derive"] }

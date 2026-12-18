@@ -1,56 +1,51 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
+PKG_MANAGER ?= $(shell command -v pnpm >/dev/null 2>&1 && echo pnpm || echo npm)
 
-.PHONY: help lint typecheck typecheck-repo test test-backend snooze-token-test snooze-token-verify snooze-token-check ical-feed-test team-invitation-test pause-schedule-test issue-scope-check
+.PHONY: help dev test lint check typecheck typecheck-repo test-backend snooze-token-test snooze-token-verify snooze-token-check ical-feed-test team-invitation-test pause-schedule-test issue-scope-check
 
-help:
-	@echo "Available targets:"
-	@echo "  help                  List available targets"
-	@echo "  lint                  Run ESLint"
-	@echo "  typecheck             Run the app TypeScript check"
-	@echo "  typecheck-repo        Type-check all issue scope paths"
-	@echo "  test                  Run the sharded Jest suite"
-	@echo "  test-backend          Run the backend Jest suite"
-	@echo "  snooze-token-test     Run snooze token unit tests"
-	@echo "  snooze-token-verify   Type-check the snooze token scope paths"
-	@echo "  snooze-token-check    Run snooze token tests and type checks"
-	@echo "  ical-feed-test        Run iCal feed unit tests"
-	@echo "  team-invitation-test  Run team invitation unit tests"
-	@echo "  pause-schedule-test   Run pause schedule unit tests"
-	@echo "  issue-scope-check     Type-check and test all issue scope paths"
+help: ## Show available targets
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | sort
 
-lint:
-	npm run lint
+dev: ## Install dependencies and start the development server
+	./scripts/dev.sh
 
-typecheck:
-	npm run typecheck
+test: ## Run the test suite
+	$(PKG_MANAGER) run test
 
-typecheck-repo:
-	npm run typecheck:repo
+lint: ## Run eslint across the repository
+	$(PKG_MANAGER) run lint
 
-test:
-	npm run test
+check: ## Validate the developer scripts without running them
+	bash -n scripts/dev.sh
+	@$(MAKE) --no-print-directory help >/dev/null
 
-test-backend:
-	npm run test:backend
+typecheck: ## Run the app TypeScript check
+	$(PKG_MANAGER) run typecheck
 
-snooze-token-test:
+typecheck-repo: ## Type-check all issue scope paths
+	$(PKG_MANAGER) run typecheck:repo
+
+test-backend: ## Run the backend Jest suite
+	$(PKG_MANAGER) run test:backend
+
+snooze-token-test: ## Run snooze token unit tests
 	npx jest --config jest.backend.config.js --testMatch '**/backend/src/middleware/snooze_token/__tests__/**/*.test.ts' --runInBand
 
-snooze-token-verify:
+snooze-token-verify: ## Type-check the snooze token scope paths
 	npx tsc --noEmit -p tsconfig.repo.json
 
-snooze-token-check: snooze-token-verify snooze-token-test
+snooze-token-check: snooze-token-verify snooze-token-test ## Run snooze token tests and type checks
 
-ical-feed-test:
+ical-feed-test: ## Run iCal feed unit tests
 	npx jest --testMatch '**/workers/src/jobs/iCal_feed/__tests__/**/*.test.ts' --runInBand
 
-team-invitation-test:
+team-invitation-test: ## Run team invitation unit tests
 	npx jest --config jest.backend.config.js --testMatch '**/backend/prisma/__tests__/**/*.test.ts' --runInBand
 	npx jest --testMatch '**/apps/web/components/team_invitation/__tests__/**/*.test.ts' --runInBand
 
-pause-schedule-test:
+pause-schedule-test: ## Run pause schedule unit tests
 	npx jest --testMatch '**/ml-service/app/pause_schedule/__tests__/**/*.test.ts' --runInBand
 	npx jest --testMatch '**/apps/mobile/src/features/__tests__/**/*.test.ts' --runInBand
 
-issue-scope-check: typecheck-repo snooze-token-test ical-feed-test team-invitation-test pause-schedule-test
+issue-scope-check: typecheck-repo snooze-token-test ical-feed-test team-invitation-test pause-schedule-test ## Type-check and test all issue scope paths
