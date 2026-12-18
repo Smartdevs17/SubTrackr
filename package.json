@@ -23,6 +23,7 @@
     "credit:benchmark": "jest --config jest.credit.config.js app/stores/__tests__/creditStore.performance.test.ts --runInBand",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,json,md}\"",
     "typecheck": "tsc --noEmit",
+    "typecheck:repo": "tsc --noEmit -p tsconfig.repo.json",
     "test": "jest --passWithNoTests",
     "test:coverage": "jest --coverage",
     "test:backend": "jest --config jest.backend.config.js",
