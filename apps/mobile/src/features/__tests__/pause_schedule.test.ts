@@ -3,7 +3,7 @@ import {
   DEFAULT_PAUSE_LIMITS,
   validatePauseScheduleInput,
   type PauseScheduleFormValues,
-} from '../../../../apps/mobile/src/features/pause_schedule';
+} from '../pause_schedule';
 
 const NOW = 1_700_000_000_000;
 const DAY = 24 * 60 * 60 * 1000;
