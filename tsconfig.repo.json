@@ -13,6 +13,8 @@
     "packages/subscriptions/**/*.ts",
     "workers/src/jobs/iCal_feed/**/*.ts",
     "apps/web/components/team_invitation/**/*.ts",
+    "apps/web/components/connected_account.ts",
+    "apps/web/components/connected_account/**/*.ts",
     "apps/mobile/src/features/pause_schedule.ts"
   ],
   "exclude": ["**/__tests__/**", "**/*.test.ts"]
