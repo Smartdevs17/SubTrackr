@@ -62,6 +62,11 @@ export-bundle-test: ## Run export bundle unit tests
 calendar-sync-test: ## Run calendar sync hardening tests
 	npx jest --config jest.backend.config.js --testPathPattern=backend/src/middleware/__tests__/calendar_sync.test.ts --runInBand
 
+ios-widget-data-test: ## Run iOS widget data precompute tests (issue #2487)
+	npx jest --config jest.backend.config.js --testMatch '**/workers/src/**/__tests__/**/*iOS_widget_data*.test.ts' --runInBand
+
+.PHONY: ios-widget-data-test
+
 dev-import-wizard: import-wizard-test ## Zero-config local check for import wizard
 
 dev-export-bundle: export-bundle-test ## Zero-config local check for export bundle
