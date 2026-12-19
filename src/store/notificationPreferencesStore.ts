@@ -59,6 +59,13 @@ export interface NotificationPreferences {
   abVariant: 'A' | 'B';
 }
 
+interface CachedChannelResolution {
+  signature: string;
+  channels: NotificationChannel[];
+}
+
+const channelResolutionCache = new Map<NotificationType, CachedChannelResolution>();
+
 // ── Pure helpers ─────────────────────────────────────────────────────
 
 export function defaultTypePreference(type: NotificationType): TypePreference {
@@ -95,21 +102,35 @@ export function resolveChannels(
 ): NotificationChannel[] {
   const meta = NOTIFICATION_TYPE_META[type];
   const preference = preferences.types[type] ?? defaultTypePreference(type);
+  const signature = [
+    NOTIFICATION_CHANNELS.map((channel) => (preference.channels[channel] ? '1' : '0')).join(''),
+    preference.fallbackOrder.join(','),
+    preference.muted ? '1' : '0',
+    preferences.optInCategories[meta.category] ? '1' : '0',
+    preferences.minimumPriority,
+  ].join('|');
+  const cached = channelResolutionCache.get(type);
+  if (cached?.signature === signature) return [...cached.channels];
 
-  if (preference.muted && !meta.required) return [];
-  if (!meta.required && !preferences.optInCategories[meta.category]) return [];
-  if (!meta.required && PRIORITY_RANK[meta.priority] > PRIORITY_RANK[preferences.minimumPriority]) {
-    return [];
+  let channels: NotificationChannel[] = [];
+  const suppressed =
+    (preference.muted ||
+      !preferences.optInCategories[meta.category] ||
+      PRIORITY_RANK[meta.priority] > PRIORITY_RANK[preferences.minimumPriority]) &&
+    !meta.required;
+  if (!suppressed) {
+    const enabled = NOTIFICATION_CHANNELS.filter((channel) => preference.channels[channel]);
+    if (enabled.length === 0) {
+      // A required type keeps a guaranteed route even with every channel off.
+      channels = meta.required ? [meta.defaultChannels[0]] : [];
+    } else {
+      const ordered = preference.fallbackOrder.filter((channel) => enabled.includes(channel));
+      channels = [...ordered, ...enabled.filter((channel) => !ordered.includes(channel))];
+    }
   }
 
-  const enabled = NOTIFICATION_CHANNELS.filter((channel) => preference.channels[channel]);
-  if (enabled.length === 0) {
-    // A required type keeps a guaranteed route even with every channel off.
-    return meta.required ? [meta.defaultChannels[0]] : [];
-  }
-
-  const ordered = preference.fallbackOrder.filter((channel) => enabled.includes(channel));
-  return [...ordered, ...enabled.filter((channel) => !ordered.includes(channel))];
+  channelResolutionCache.set(type, { signature, channels });
+  return [...channels];
 }
 
 /** Substitute `{{variable}}` placeholders, reporting any left unfilled. */
