@@ -1,0 +1,43 @@
+// Calendar Sync — prisma schema for persisting tenant calendar sync state.
+// This file lives under backend/prisma/calendar_sync/ as specified in the
+// issue technical scope.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model CalendarSync {
+  id            String   @id @default(uuid())
+  tenantId      String   @unique
+  provider      String
+  status        String   // "synced" | "degraded" | "error"
+  eventCount    Int
+  lastSyncedAt  DateTime
+  degradedReason String?
+  latencyMs     Int
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([status])
+}
+
+model CalendarEvent {
+  id          String @id @default(uuid())
+  tenantId    String
+  externalId  String?
+  title       String
+  startsAt    DateTime
+  endsAt      DateTime
+  source      String // "google" | "outlook" | "ical" | "manual"
+  createdAt   DateTime @default(now())
+
+  @@index([tenantId])
+  @@index([externalId])
+  @@index([startsAt])
+}
