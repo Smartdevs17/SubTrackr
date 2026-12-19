@@ -14,6 +14,15 @@ import type {
 } from './types';
 import { DEFAULT_SYNC_CONFIG } from './types';
 
+export const MAX_ICS_EXPORT_BYTES = 1024 * 1024;
+
+export class CalendarExportTooLargeError extends Error {
+  constructor() {
+    super(`Calendar export exceeds the ${MAX_ICS_EXPORT_BYTES}-byte limit`);
+    this.name = 'CalendarExportTooLargeError';
+  }
+}
+
 function generateId(prefix: string): string {
   return `${prefix}_${randomBytes(12).toString('hex')}`;
 }
@@ -146,6 +155,32 @@ export class CalendarSyncService {
 
     this.events.set(event.id, event);
     return event;
+  }
+
+  /** Create the upcoming billing reminder for every enabled user calendar. */
+  createUpcomingBillingEvents(input: {
+    userId: string;
+    subscriptionId: string;
+    billingAt: string;
+    amount: number;
+    currency: string;
+    title?: string;
+  }): CalendarEvent[] {
+    const start = new Date(input.billingAt);
+    if (Number.isNaN(start.getTime())) throw new Error('billingAt must be a valid date');
+    const end = new Date(start.getTime() + 30 * 60 * 1000).toISOString();
+    const title = input.title ?? `Subscription payment due: ${input.amount} ${input.currency}`;
+    return this.listConnections(input.userId)
+      .filter((connection) => connection.enabledEventTypes.includes('payment_due'))
+      .map((connection) => this.createEvent(
+        connection.id,
+        input.subscriptionId,
+        'payment_due',
+        title,
+        `Upcoming billing event for ${input.subscriptionId}`,
+        start.toISOString(),
+        end,
+      ));
   }
 
   getEvent(eventId: string): CalendarEvent | undefined {
@@ -389,29 +424,38 @@ export class CalendarSyncService {
 
   generateICS(connectionId: string): string {
     const events = this.listEvents(connectionId);
-    const lines: string[] = [
-      'BEGIN:VCALENDAR',
-      'VERSION:2.0',
-      'PRODID:-//SubTrackr//Calendar Sync//EN',
-      'CALSCALE:GREGORIAN',
-      'METHOD:PUBLISH',
-    ];
+    const lines: string[] = [];
+    let bytesWritten = 0;
+    const appendLine = (line: string): void => {
+      const lineBytes = Buffer.byteLength(line, 'utf8') + (lines.length > 0 ? 2 : 0);
+      if (bytesWritten + lineBytes > MAX_ICS_EXPORT_BYTES) {
+        throw new CalendarExportTooLargeError();
+      }
+      lines.push(line);
+      bytesWritten += lineBytes;
+    };
+
+    appendLine('BEGIN:VCALENDAR');
+    appendLine('VERSION:2.0');
+    appendLine('PRODID:-//SubTrackr//Calendar Sync//EN');
+    appendLine('CALSCALE:GREGORIAN');
+    appendLine('METHOD:PUBLISH');
 
     for (const event of events) {
       const start = new Date(event.startTime).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
       const end = new Date(event.endTime).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 
-      lines.push('BEGIN:VEVENT');
-      lines.push(`UID:${event.id}@subtrackr`);
-      lines.push(`DTSTAMP:${start}`);
-      lines.push(`DTSTART:${start}`);
-      lines.push(`DTEND:${end}`);
-      lines.push(`SUMMARY:${event.title.replace(/[;,\\]/g, '\\$&')}`);
-      lines.push(`DESCRIPTION:${event.description.replace(/[;,\\]/g, '\\$&')}`);
-      lines.push('END:VEVENT');
+      appendLine('BEGIN:VEVENT');
+      appendLine(`UID:${event.id}@subtrackr`);
+      appendLine(`DTSTAMP:${start}`);
+      appendLine(`DTSTART:${start}`);
+      appendLine(`DTEND:${end}`);
+      appendLine(`SUMMARY:${event.title.replace(/[;,\\]/g, '\\$&')}`);
+      appendLine(`DESCRIPTION:${event.description.replace(/[;,\\]/g, '\\$&')}`);
+      appendLine('END:VEVENT');
     }
 
-    lines.push('END:VCALENDAR');
+    appendLine('END:VCALENDAR');
     return lines.join('\r\n');
   }
 

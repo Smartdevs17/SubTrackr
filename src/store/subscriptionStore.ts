@@ -1,38 +1,55 @@
-import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+﻿import { create } from 'zustand';
+import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { debouncedAsyncStorageAdapter } from '../utils/storage';
 import {
-  SubscriptionMetadata,
-  CRDTSubscriptionState,
-  SubscriptionCRDT,
-} from '../services/cache/crdt';
-import { networkMonitor } from '../services/network/networkMonitor';
-import {
-  Subscription,
+  Subscription, // eslint-disable-line
   SubscriptionFormData,
   SubscriptionStats,
-  SubscriptionCategory,
-  BillingCycle,
-  ChainSpendBreakdown,
-  CrossChainTransfer,
-  UnifiedSubscriptionFilter,
+  SubscriptionCategory, // eslint-disable-line
+  BillingCycle, // eslint-disable-line
+  SubscriptionLifecycleStatus,
+  SubscriptionLifecycleEvent,
+  SubscriptionLifecycleEventType,
 } from '../types/subscription';
-import { ChainType } from '../types/wallet';
-import { dummySubscriptions } from '../utils/dummyData';
-import { advanceBillingDate } from '../utils/billingDate';
+import { createLifecycleEvent, sortLifecycleHistory } from '../utils/lifecycleHistory';
+import {
+  CreditAccountState,
+  CreditApplicationResult,
+  CreditPolicy,
+  CreditPurchaseInput,
+  CreditTransferInput,
+} from '../types/credit';
+import {
+  DEFAULT_PAUSE_LIMITS,
+  PauseLimits,
+  PauseReason,
+  PauseState,
+  PauseValidationResult,
+  type PauseRecord,
+} from '../types/pause';
+import { InvoiceStatus, isOpenInvoice } from '../types/invoice';
+import { dummySubscriptions } from '../utils/dummyData'; // eslint-disable-line
+import { advanceBillingDate, calculateNextBillingDate } from '../utils/billingDate';
 import { buildBillingPeriod } from '../utils/invoice';
-import { BILLING_CONVERSIONS } from '../utils/constants/values';
+import { CACHE_CONSTANTS } from '../utils/constants/values';
+import { monthlyEquivalent, yearlyEquivalent } from '../utils/billingCycleMath';
 import {
   syncRenewalReminders,
   presentChargeSuccessNotification,
   presentChargeFailedNotification,
+  presentLocalNotification,
   presentDunningRetryNotification,
   presentDunningWarningNotification,
   presentDunningSuspendedNotification,
   presentDunningCancelledNotification,
   presentDunningRecoveryNotification,
 } from '../services/notificationService';
+import {
+  notifySubscriptionEvent,
+  SUBSCRIPTION_EVENT,
+} from '../services/subscriptionEventNotifications';
+import { SubscriptionCRDT, type SubscriptionMetadata } from '../services/cache/crdt';
+import { networkMonitor } from '../services/network/networkMonitor';
 import { useCalendarStore } from './calendarStore';
 import { useGamificationStore } from './gamificationStore';
 import { useInvoiceStore } from './invoiceStore';
@@ -44,25 +61,81 @@ import { useSupportStore } from './supportStore';
 import { buildSupportEventMessage } from '../services/ticketingService';
 import { SubscriptionSupportContext, TicketIssueType } from '../types/support';
 import {
+  applyCreditToInvoice,
+  buildCreditAccount,
+  expireCredits,
+  normalizeCreditAccount,
+  purchaseCredit,
+  transferCredit,
+} from '../services/creditService';
+import { useUserStore } from './userStore';
+import {
   previewProration,
   generateCreditMemo,
   applyCreditMemo,
   ProrationPreview,
   CreditMemo,
+  getPeriodDays,
 } from '../utils/proration';
 import { crossChainRoutingService } from '../services/crossChainRoutingService';
 import { crossChainNotificationService } from '../services/crossChainNotificationService';
 import { accountService } from '../services/accountService';
 import { useAuthStore } from './authStore';
+import {
+  calculateEarlyResumeCredit,
+  calculatePauseCredit,
+  resumePause,
+  validatePauseRequest,
+} from './pauseStore';
+
+export type { PauseRecord } from '../types/pause';
 
 const STORAGE_KEY = 'subtrackr-subscriptions';
 const STORE_VERSION = 2;
+const WRITE_DEBOUNCE_MS = CACHE_CONSTANTS.WRITE_DEBOUNCE_MS;
 
+/**
+ * Generate a unique ID for subscriptions
+ * Uses timestamp + random component to prevent collisions
+ */
 const generateUniqueId = (): string => {
   const timestamp = Date.now().toString(36);
   const randomComponent = Math.random().toString(36).substring(2, 8);
   return `${timestamp}-${randomComponent}`;
 };
+
+export type SubscriptionSyncStatus = 'idle' | 'pending' | 'syncing' | 'conflict' | 'error';
+
+type PersistedSubscriptionSlice = Pick<
+  SubscriptionState,
+  'subscriptions' | 'creditAccounts' | 'pauseHistory' | 'crdtMetadata' | 'lifecycleHistory'
+>;
+
+function stampCrdtMetadata(
+  metadata: Record<string, SubscriptionMetadata>,
+  sub: Subscription,
+  updates?: Partial<Subscription>
+): Record<string, SubscriptionMetadata> {
+  const now = Date.now();
+  const current = metadata[sub.id];
+  return {
+    ...metadata,
+    [sub.id]: current
+      ? SubscriptionCRDT.updateMetadata(current, updates ?? sub, now)
+      : SubscriptionCRDT.createMetadata(sub, now),
+  };
+}
+
+function tombstoneCrdtMetadata(
+  metadata: Record<string, SubscriptionMetadata>,
+  id: string
+): Record<string, SubscriptionMetadata> {
+  const current = metadata[id] ?? { timestamps: {} };
+  return {
+    ...metadata,
+    [id]: { ...current, deletedAt: Date.now() },
+  };
+}
 
 const toValidDate = (value: unknown, fallback = new Date()): Date => {
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
@@ -90,12 +163,31 @@ const normalizeSubscription = (raw: Partial<Subscription>): Subscription => {
     cryptoStreamId: raw.cryptoStreamId,
     cryptoToken: raw.cryptoToken,
     cryptoAmount: raw.cryptoAmount,
-    chainType: raw.chainType ?? ChainType.EVM,
-    chainId: raw.chainId ?? 1,
-    crossChainTransfer: raw.crossChainTransfer,
-    billingAggregationId: raw.billingAggregationId,
     createdAt: toValidDate(raw.createdAt, now),
     updatedAt: toValidDate(raw.updatedAt, now),
+  };
+};
+
+const getDefaultAccountId = (): string => {
+  const { user } = useUserStore.getState();
+  return user?.id ?? user?.email ?? 'local-user';
+};
+
+const getDefaultCurrency = (): string => {
+  const { preferredCurrency } = useSettingsStore.getState();
+  return preferredCurrency ?? 'USD';
+};
+
+const ensureCreditAccount = (
+  accounts: Record<string, CreditAccountState>,
+  accountId: string,
+  currency = getDefaultCurrency(),
+  policy?: Partial<CreditPolicy>
+): Record<string, CreditAccountState> => {
+  if (accounts[accountId]) return accounts;
+  return {
+    ...accounts,
+    [accountId]: buildCreditAccount(accountId, currency, policy),
   };
 };
 
@@ -137,66 +229,254 @@ const createSupportEvent = (
   };
 };
 
-export type ProrationEffectiveType = 'immediate' | 'end_of_period' | 'custom_date';
+const applyCreditsAcrossOpenInvoices = async (
+  state: SubscriptionState,
+  accountId: string,
+  subscriptionId?: string
+): Promise<{ applications: CreditApplicationResult[]; account: CreditAccountState }> => {
+  const invoiceStore = useInvoiceStore.getState();
+  const account =
+    state.creditAccounts[accountId] ?? buildCreditAccount(accountId, getDefaultCurrency());
+  if (!subscriptionId) {
+    return {
+      applications: [],
+      account,
+    };
+  }
+  const openInvoices = invoiceStore.invoices
+    .filter((invoice) => invoice.subscriptionId === subscriptionId && isOpenInvoice(invoice.status))
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 
-export interface SubscriptionChange {
-  id: string;
-  subscriptionId: string;
-  fromPrice: number;
-  toPrice: number;
-  effectiveType: ProrationEffectiveType;
-  status: 'pending' | 'executed' | 'rejected';
-  proration: ProrationPreview;
-  createdAt: Date;
-  newPlanData: Partial<Subscription>;
-}
+  let workingAccount = account;
+  const applications: CreditApplicationResult[] = [];
 
-export interface PauseRecord {
-  id: string;
-  subscriptionId: string;
-  pausedAt: Date;
-  resumeAt?: Date;
-  plannedResumeDate?: Date;
-  reason?: string;
-  billingAdjustment: number;
-  status: 'active' | 'resumed' | 'expired';
-}
+  for (const invoice of openInvoices) {
+    if (workingAccount.balance <= 0) break;
 
-export interface PauseAnalytics {
-  totalPauses: number;
-  totalResumes: number;
-  pauseRate: number;
-  resumeRate: number;
-  averagePauseDurationDays: number;
-  activePauses: number;
-  totalBillingAdjusted: number;
-}
+    const result = applyCreditToInvoice(workingAccount, {
+      invoiceId: invoice.id,
+      subscriptionId,
+      invoiceTotal: invoice.total,
+      currency: invoice.currency,
+      reference: `auto-apply:${invoice.invoiceNumber}`,
+      note: 'Auto-applied to open invoice',
+      expectedRevision: workingAccount.revision,
+    });
 
-interface SubscriptionState {
+    if (!result.application || result.appliedAmount <= 0) continue;
+
+    workingAccount = result.account;
+    applications.push(result);
+    await invoiceStore.updateInvoiceStatus(
+      invoice.id,
+      result.remainingDue > 0 ? InvoiceStatus.PARTIAL : InvoiceStatus.PAID
+    );
+  }
+
+  return {
+    applications,
+    account: workingAccount,
+  };
+};
+
+const serializeForStorage = (state: PersistedSubscriptionSlice): PersistedSubscriptionSlice => ({
+  subscriptions: state.subscriptions.map((sub) => ({
+    ...sub,
+    nextBillingDate: new Date(sub.nextBillingDate),
+    createdAt: new Date(sub.createdAt),
+    updatedAt: new Date(sub.updatedAt),
+  })),
+  creditAccounts: Object.fromEntries(
+    Object.entries(state.creditAccounts ?? {}).map(([accountId, account]) => [
+      accountId,
+      {
+        ...account,
+        nextExpirationAt: account.nextExpirationAt ? new Date(account.nextExpirationAt) : null,
+        lots: account.lots.map((lot) => ({
+          ...lot,
+          createdAt: new Date(lot.createdAt),
+          expiresAt: lot.expiresAt ? new Date(lot.expiresAt) : null,
+        })),
+        ledger: account.ledger.map((entry) => ({
+          ...entry,
+          createdAt: new Date(entry.createdAt),
+          expiresAt: entry.expiresAt ? new Date(entry.expiresAt) : null,
+        })),
+        applications: account.applications.map((entry) => ({
+          ...entry,
+          createdAt: new Date(entry.createdAt),
+        })),
+      },
+    ])
+  ) as Record<string, CreditAccountState>,
+  pauseHistory: (state.pauseHistory ?? []).map((record) => ({
+    ...record,
+    pausedAt: new Date(record.pausedAt),
+    scheduledResumeAt: new Date(record.scheduledResumeAt),
+    resumedAt: record.resumedAt ? new Date(record.resumedAt) : undefined,
+    plannedResumeDate: record.plannedResumeDate ? new Date(record.plannedResumeDate) : undefined,
+    resumeAt: record.resumeAt ? new Date(record.resumeAt) : undefined,
+  })),
+  lifecycleHistory: (state.lifecycleHistory ?? []).map((event) => ({
+    ...event,
+    occurredAt: new Date(event.occurredAt),
+  })),
+  crdtMetadata: state.crdtMetadata ?? {},
+});
+
+const migratePersistedState = (
+  persisted: unknown,
+  _version: number
+): PersistedSubscriptionSlice => {
+  if (!persisted || typeof persisted !== 'object') {
+    return {
+      subscriptions: [],
+      creditAccounts: {},
+      pauseHistory: [],
+      lifecycleHistory: [],
+      crdtMetadata: {},
+    };
+  }
+
+  const maybeState = persisted as Partial<PersistedSubscriptionSlice>;
+  const subscriptions = Array.isArray(maybeState.subscriptions)
+    ? maybeState.subscriptions.map((entry) => normalizeSubscription(entry as Partial<Subscription>))
+    : [];
+  const creditAccounts =
+    maybeState.creditAccounts && typeof maybeState.creditAccounts === 'object'
+      ? Object.entries(maybeState.creditAccounts as Record<string, CreditAccountState>).reduce<
+          Record<string, CreditAccountState>
+        >((acc, [accountId, account]) => {
+          acc[accountId] = normalizeCreditAccount({
+            ...account,
+            accountId,
+          });
+          return acc;
+        }, {})
+      : {};
+  const pauseHistory = Array.isArray(maybeState.pauseHistory)
+    ? maybeState.pauseHistory.map((entry) => ({
+        ...entry,
+        pausedAt: toValidDate(entry.pausedAt, new Date()),
+        scheduledResumeAt: toValidDate(entry.scheduledResumeAt, new Date()),
+        resumedAt: entry.resumedAt ? toValidDate(entry.resumedAt, new Date()) : undefined,
+        plannedResumeDate: entry.plannedResumeDate
+          ? toValidDate(entry.plannedResumeDate, new Date())
+          : undefined,
+        resumeAt: entry.resumeAt ? toValidDate(entry.resumeAt, new Date()) : undefined,
+      }))
+    : [];
+
+  const crdtMetadata =
+    maybeState.crdtMetadata && typeof maybeState.crdtMetadata === 'object'
+      ? maybeState.crdtMetadata
+      : {};
+
+  const lifecycleHistory = Array.isArray(maybeState.lifecycleHistory)
+    ? maybeState.lifecycleHistory.map((event) => ({
+        ...event,
+        occurredAt: toValidDate(event.occurredAt, new Date()),
+      }))
+    : [];
+
+  return { subscriptions, creditAccounts, pauseHistory, lifecycleHistory, crdtMetadata };
+};
+
+const pendingWrites = new Map<string, string>();
+let writeTimer: ReturnType<typeof setTimeout> | null = null;
+let writeQueue = Promise.resolve();
+
+const flushPendingWrites = async (): Promise<void> => {
+  if (pendingWrites.size === 0) return;
+
+  const writes = Array.from(pendingWrites.entries());
+  pendingWrites.clear();
+
+  writeQueue = writeQueue.then(async () => {
+    await Promise.all(writes.map(([key, value]) => AsyncStorage.setItem(key, value)));
+  });
+
+  try {
+    await writeQueue;
+  } catch (error) {
+    console.warn('Failed to persist subscriptions:', error);
+  }
+};
+
+const debouncedAsyncStorage: StateStorage = {
+  getItem: async (name) => {
+    if (pendingWrites.has(name)) return pendingWrites.get(name) ?? null;
+    await writeQueue;
+    return AsyncStorage.getItem(name);
+  },
+  setItem: async (name, value) => {
+    pendingWrites.set(name, value);
+    if (writeTimer) clearTimeout(writeTimer);
+    writeTimer = setTimeout(() => {
+      void flushPendingWrites();
+    }, WRITE_DEBOUNCE_MS);
+  },
+  removeItem: async (name) => {
+    pendingWrites.delete(name);
+    if (writeTimer && pendingWrites.size === 0) {
+      clearTimeout(writeTimer);
+      writeTimer = null;
+    }
+    await writeQueue;
+    await AsyncStorage.removeItem(name);
+  },
+};
+
+export interface SubscriptionState {
   subscriptions: Subscription[];
+  creditAccounts: Record<string, CreditAccountState>;
+  pauseHistory: PauseRecord[];
+  /** Timestamped record of plan/subscription state transitions. */
+  lifecycleHistory: SubscriptionLifecycleEvent[];
   stats: SubscriptionStats;
   isLoading: boolean;
   error: AppError | null;
   prorationPreview: ProrationPreview | null;
   creditMemos: Record<string, CreditMemo>;
-  planChanges: SubscriptionChange[];
-  pauseRecords: PauseRecord[];
-  pauseAnalytics: PauseAnalytics;
-
-  // Multi-chain filter
-  chainFilter: UnifiedSubscriptionFilter;
-
-  // Offline-first & CRDT Sync
-  syncStatus: 'idle' | 'pending' | 'syncing' | 'conflict' | 'error';
-  crdtMetadata: Record<string, SubscriptionMetadata>;
-  syncWithServer: () => Promise<void>;
-  setSyncStatus: (status: 'idle' | 'pending' | 'syncing' | 'conflict' | 'error') => void;
+  
 
   // Actions
+  pauseSubscription: (
+    subscriptionOrId: string | Subscription,
+    pauseDays: number,
+    reason?: PauseReason | string,
+    limits?: PauseLimits,
+    note?: string
+  ) => PauseRecord;
+  resumeSubscription: (id: string, early?: boolean) => PauseRecord | null;
+  getPauseHistory: (subscriptionId?: string) => PauseRecord[];
+  getActivePause: (subscriptionId: string) => PauseRecord | undefined;
+  /** Record a timestamped lifecycle transition for a subscription. */
+  recordLifecycleEvent: (
+    subscriptionId: string,
+    type: SubscriptionLifecycleEventType,
+    details?: string
+  ) => SubscriptionLifecycleEvent;
+  /** Timestamped lifecycle events for a subscription (newest first). Omit the id for all events. */
+  getLifecycleHistory: (subscriptionId?: string) => SubscriptionLifecycleEvent[];
   addSubscription: (data: SubscriptionFormData) => Promise<void>;
+  addFromTemplate: (
+    callerId: string,
+    templateId: string,
+    overrides?: import('../types/planTemplate').TemplateOverrides,
+    extraData?: Partial<SubscriptionFormData>
+  ) => Promise<import('../types/planTemplate').ResolvedPlan>;
   updateSubscription: (id: string, data: Partial<Subscription>) => Promise<void>;
   deleteSubscription: (id: string) => Promise<void>;
   toggleSubscriptionStatus: (id: string) => Promise<void>;
+  pauseSubscriptionWithState: (id: string, opts?: { durationDays?: number; reason?: string; resumeAt?: Date }) => Promise<void>;
+  resumeSubscriptionWithState: (id: string) => Promise<void>;
+  reassignCategory: (fromCategoryId: string, toCategoryId: string) => Promise<void>;
+  previewPauseAdjustment: (
+    id: string,
+    resumeDate?: Date
+  ) => { adjustedNextBillingDate: Date; elapsedPauseDays: number; creditAmount: number };
+  // new actions added
   previewPlanChange: (
     id: string,
     newPrice: number,
@@ -208,294 +488,181 @@ interface SubscriptionState {
     effectiveDate: 'immediate' | 'end_of_period'
   ) => Promise<void>;
   applyCreditToSubscription: (id: string) => Promise<void>;
+  /** Simulate or record a billing result (fires local notifications when enabled for this sub). */
   recordBillingOutcome: (id: string, outcome: 'success' | 'failed') => Promise<void>;
+  getCreditAccount: (accountId?: string) => CreditAccountState;
+  setCreditPolicy: (policy: Partial<CreditPolicy>, accountId?: string) => Promise<void>;
+  purchaseCredit: (input: CreditPurchaseInput, accountId?: string) => Promise<void>;
+  transferCredit: (
+    input: CreditTransferInput,
+    recipientAccountId: string,
+    accountId?: string
+  ) => Promise<void>;
+  applyCreditToInvoice: (
+    invoiceId: string,
+    subscriptionId: string,
+    accountId?: string
+  ) => Promise<CreditApplicationResult | null>;
+  expireCredits: (accountId?: string) => Promise<void>;
   fetchSubscriptions: () => Promise<void>;
   calculateStats: () => void;
-  queuePlanChange: (
-    id: string,
-    newPlanData: Partial<Subscription>,
-    effectiveDate: ProrationEffectiveType
-  ) => void;
-  approvePlanChange: (changeId: string) => Promise<void>;
-  rejectPlanChange: (changeId: string) => void;
-  getChangeHistory: (subscriptionId: string) => SubscriptionChange[];
-
-  // Multi-chain actions
-  setChainFilter: (filter: UnifiedSubscriptionFilter) => void;
-  getFilteredSubscriptions: () => Subscription[];
-  initiateCrossChainTransfer: (
-    id: string,
-    targetChainType: ChainType,
-    targetChainId: number
-  ) => Promise<void>;
-  approveCrossChainTransfer: (id: string) => Promise<void>;
-  getSubscriptionsByChain: (chainType: ChainType) => Subscription[];
-  aggregateCrossChainBilling: () => Promise<{
-    totalInPreferredCurrency: number;
-    chainBreakdown: Record<string, number>;
-    conversionRates: Record<string, number>;
-  }>;
-  pauseSubscription: (id: string, durationDays: number, reason?: string) => void;
-  resumeSubscription: (id: string) => void;
-  getPauseHistory: (subscriptionId: string) => PauseRecord[];
-  calculatePauseAnalytics: (subscriptionId?: string) => PauseAnalytics;
-}
-
-type PersistedSubscriptionSlice = Pick<
-  SubscriptionState,
-  'subscriptions' | 'planChanges' | 'crdtMetadata' | 'syncStatus'
->;
-
-const serializeForStorage = (state: PersistedSubscriptionSlice): PersistedSubscriptionSlice => ({
-  subscriptions: (state.subscriptions || []).map((sub) => ({
-    ...sub,
-    nextBillingDate: new Date(sub.nextBillingDate),
-    createdAt: new Date(sub.createdAt),
-    updatedAt: new Date(sub.updatedAt),
-  })),
-  planChanges: (state.planChanges || []).map((change) => ({
-    ...change,
-    createdAt: new Date(change.createdAt),
-  })),
-  crdtMetadata: state.crdtMetadata || {},
-  syncStatus: state.syncStatus || 'idle',
-});
-
-const migratePersistedState = (
-  persisted: unknown,
-  _version: number
-): PersistedSubscriptionSlice => {
-  if (!persisted || typeof persisted !== 'object') {
-    return { subscriptions: [], planChanges: [], crdtMetadata: {}, syncStatus: 'idle' };
-  }
-
-  const maybeState = persisted as Partial<PersistedSubscriptionSlice>;
-  const subscriptions = Array.isArray(maybeState.subscriptions)
-    ? maybeState.subscriptions.map((entry) => normalizeSubscription(entry as Partial<Subscription>))
-    : [];
-
-  const planChanges = Array.isArray(maybeState.planChanges)
-    ? maybeState.planChanges.map((entry) => ({
-        ...entry,
-        createdAt: new Date(entry.createdAt),
-      }))
-    : [];
-
-  const crdtMetadata = maybeState.crdtMetadata || {};
-  const syncStatus = maybeState.syncStatus || 'idle';
-
-  return { subscriptions, planChanges, crdtMetadata, syncStatus };
-};
-
-async function mockSyncApiCall(localState: CRDTSubscriptionState): Promise<CRDTSubscriptionState> {
-  await new Promise((resolve) => setTimeout(resolve, 300));
-
-  const serverStateRaw = await AsyncStorage.getItem('subtrackr-server-db');
-  const serverState: CRDTSubscriptionState = serverStateRaw
-    ? JSON.parse(serverStateRaw)
-    : { subscriptions: {}, metadata: {} };
-
-  const mergedServerState = SubscriptionCRDT.merge(serverState, localState);
-  await AsyncStorage.setItem('subtrackr-server-db', JSON.stringify(mergedServerState));
-
-  return mergedServerState;
+  syncStatus: SubscriptionSyncStatus;
+  crdtMetadata: Record<string, SubscriptionMetadata>;
+  syncWithServer: () => Promise<void>;
 }
 
 export const useSubscriptionStore = create<SubscriptionState>()(
   persist(
     (set, get) => ({
-      subscriptions: dummySubscriptions.map((s) => ({
-        ...s,
-        chainType: (s as any).chainType ?? ChainType.EVM,
-        chainId: (s as any).chainId ?? 1,
-      })),
+      subscriptions: dummySubscriptions,
+      creditAccounts: {},
+      pauseHistory: [],
+      lifecycleHistory: [],
       stats: {
         totalActive: 0,
         totalMonthlySpend: 0,
         totalYearlySpend: 0,
         categoryBreakdown: {} as Record<SubscriptionCategory, number>,
-        chainBreakdown: { stellar: 0, evm: {} },
-        crossChainTotalMonthlySpend: 0,
-        crossChainTotalYearlySpend: 0,
-      } as SubscriptionStats,
+      },
       isLoading: true,
       error: null,
       prorationPreview: null,
       creditMemos: {},
-      planChanges: [],
-      chainFilter: {},
 
-      syncStatus: 'idle',
+      reassignCategory: async (fromCategoryId: string, toCategoryId: string) => {
+  set({ isLoading: true, error: null });
+  try {
+    set((state) => ({
+      subscriptions: state.subscriptions.map((sub) =>
+        sub.category === fromCategoryId
+          ? { ...sub, category: toCategoryId, updatedAt: new Date() }
+          : sub
+      ),
+      isLoading: false,
+    }));
+
+    get().calculateStats();
+    await syncRenewalReminders(get().subscriptions);
+  } catch (error) {
+    const appError = errorHandler.handleError(error as Error, {
+      action: 'reassignCategory',
+      metadata: { fromCategoryId, toCategoryId },
+    });
+    set({ error: appError, isLoading: false });
+  }
+},
+      
+      syncStatus: 'idle' as SubscriptionSyncStatus,
       crdtMetadata: {},
 
-      pauseRecords: [],
-      pauseAnalytics: {
-        totalPauses: 0,
-        totalResumes: 0,
-        pauseRate: 0,
-        resumeRate: 0,
-        averagePauseDurationDays: 0,
-        activePauses: 0,
-        totalBillingAdjusted: 0,
-      },
-
-      setSyncStatus: (status) => set({ syncStatus: status }),
-
-      setChainFilter: (filter: UnifiedSubscriptionFilter) => set({ chainFilter: filter }),
-
-      getFilteredSubscriptions: () => {
-        const { subscriptions, chainFilter } = get();
-        if (!chainFilter || Object.keys(chainFilter).length === 0) return subscriptions;
-
-        return subscriptions.filter((sub) => {
-          if (chainFilter.chainType !== undefined && sub.chainType !== chainFilter.chainType)
-            return false;
-          if (chainFilter.chainId !== undefined && sub.chainId !== chainFilter.chainId)
-            return false;
-          if (chainFilter.status === 'active' && !sub.isActive) return false;
-          if (chainFilter.status === 'paused' && sub.isActive) return false;
-          if (chainFilter.searchQuery) {
-            const query = chainFilter.searchQuery.toLowerCase();
-            if (
-              !sub.name.toLowerCase().includes(query) &&
-              !sub.category.toLowerCase().includes(query)
-            )
-              return false;
-          }
-          return true;
-        });
-      },
-
-      getSubscriptionsByChain: (chainType: ChainType) => {
-        return get().subscriptions.filter((s) => s.chainType === chainType);
-      },
-
-      initiateCrossChainTransfer: async (
-        id: string,
-        targetChainType: ChainType,
-        targetChainId: number
+      pauseSubscription: (
+        subscriptionOrId,
+        pauseDays,
+        reason = PauseReason.OTHER,
+        limits = DEFAULT_PAUSE_LIMITS,
+        note
       ) => {
-        set({ isLoading: true, error: null });
-        try {
-          const sub = get().subscriptions.find((s) => s.id === id);
-          if (!sub) throw new Error('Subscription not found');
+        const subscription =
+          typeof subscriptionOrId === 'string'
+            ? get().subscriptions.find((sub) => sub.id === subscriptionOrId)
+            : subscriptionOrId;
+        if (!subscription) throw new Error('Subscription not found');
 
-          const subChainType = sub.chainType ?? ChainType.EVM;
-          const subChainId = sub.chainId ?? 1;
-
-          const transfer: CrossChainTransfer = {
-            sourceChainType: subChainType,
-            sourceChainId: subChainId,
-            targetChainType,
-            targetChainId,
-            status: 'pending',
-            initiatedAt: new Date(),
-          };
-
-          const route = await crossChainRoutingService.findPaymentRoute({
-            sourceChainType: subChainType,
-            sourceChainId: subChainId,
-            targetChainType,
-            targetChainId,
-            tokenSymbol: sub.cryptoToken || sub.currency,
-            amount: sub.price.toString(),
-          });
-
-          const _txHash = await crossChainRoutingService.executePayment(route);
-
-          set((state) => ({
-            subscriptions: state.subscriptions.map((s) =>
-              s.id === id
-                ? {
-                    ...s,
-                    crossChainTransfer: { ...transfer, status: 'pending' },
-                    updatedAt: new Date(),
-                  }
-                : s
-            ),
-            isLoading: false,
-          }));
-
-          crossChainNotificationService.notifyCrossChainTransfer(id, subChainType, targetChainType);
-          get().calculateStats();
-        } catch (error) {
-          const appError = errorHandler.handleError(error as Error, {
-            action: 'initiateCrossChainTransfer',
-            subscriptionId: id,
-          });
-          set({ error: appError, isLoading: false });
+        const validation = validatePauseRequest(
+          subscription.id,
+          pauseDays,
+          get().pauseHistory,
+          limits
+        ) as PauseValidationResult;
+        if (!validation.valid) {
+          throw new Error(validation.reason ?? 'Pause request validation failed.');
         }
-      },
 
-      approveCrossChainTransfer: async (id: string) => {
-        set({ isLoading: true, error: null });
-        try {
-          const sub = get().subscriptions.find((s) => s.id === id);
-          if (!sub || !sub.crossChainTransfer) throw new Error('No pending transfer');
+        const creditAmount = calculatePauseCredit(subscription, pauseDays);
+        const now = new Date();
+        const scheduledResumeAt = new Date(now.getTime() + pauseDays * 24 * 60 * 60 * 1000);
+        const record: PauseRecord = {
+          id: generateUniqueId(),
+          subscriptionId: subscription.id,
+          state: PauseState.PAUSED,
+          reason: reason ?? PauseReason.OTHER,
+          note,
+          pausedAt: now,
+          scheduledResumeAt,
+          creditAmount,
+          currency: subscription.currency,
+          creditRemaining: creditAmount,
+          creditExpired: false,
+          creditExpiryDays: 90,
+          billingAdjustment: creditAmount,
+          plannedResumeDate: scheduledResumeAt,
+          status: 'active',
+        };
 
-          set((state) => ({
-            subscriptions: state.subscriptions.map((s) =>
-              s.id === id
-                ? {
-                    ...s,
-                    chainType: s.crossChainTransfer!.targetChainType,
-                    chainId: s.crossChainTransfer!.targetChainId,
-                    crossChainTransfer: {
-                      ...s.crossChainTransfer!,
-                      status: 'completed',
-                      completedAt: new Date(),
-                    },
-                    updatedAt: new Date(),
-                  }
-                : s
-            ),
-            isLoading: false,
-          }));
-
-          get().calculateStats();
-        } catch (error) {
-          const appError = errorHandler.handleError(error as Error, {
-            action: 'approveCrossChainTransfer',
-            subscriptionId: id,
-          });
-          set({ error: appError, isLoading: false });
-        }
-      },
-
-      aggregateCrossChainBilling: async () => {
-        const { subscriptions } = get();
-        const activeSubs = subscriptions.filter((s) => s.isActive);
-
-        const billingItems = activeSubs.map((sub) => ({
-          chainType: sub.chainType ?? ChainType.EVM,
-          amount: sub.price,
-          currency: sub.currency,
+        set((state) => ({
+          pauseHistory: [...state.pauseHistory, record],
+          subscriptions: state.subscriptions.map((sub) =>
+            sub.id === subscription.id ? { ...sub, isActive: false, updatedAt: now } : sub
+          ),
         }));
-
-        const result = await crossChainRoutingService.aggregateBilling(billingItems);
-        return result;
+        get().calculateStats();
+        return record;
       },
 
-      syncWithServer: async () => {
-        if (!networkMonitor.isOnline()) {
-          set({ syncStatus: 'pending' });
-          return;
-        }
-        if (get().syncStatus === 'syncing') return;
+      resumeSubscription: (id, early = false) => {
+        const activePause = get().pauseHistory.find(
+          (record) =>
+            record.subscriptionId === id &&
+            (record.state === PauseState.PAUSED || record.status === 'active')
+        );
+        if (!activePause) return null;
 
-        set({ syncStatus: 'syncing', error: null });
+        const resumed = resumePause(activePause, early);
+        const now = new Date();
+        const nextDays = Math.max(
+          1,
+          Math.ceil(
+            (new Date(activePause.scheduledResumeAt).getTime() -
+              new Date(activePause.pausedAt).getTime()) /
+              (1000 * 60 * 60 * 24)
+          )
+        );
+        const updatedRecord: PauseRecord = {
+          ...resumed,
+          resumedAt: now,
+          billingAdjustment: resumed.creditRemaining,
+          plannedResumeDate: activePause.scheduledResumeAt,
+          resumeAt: now,
+          status: 'resumed',
+          reason: activePause.reason,
+        };
 
-        try {
-          const localState: CRDTSubscriptionState = {
-            subscriptions: get().subscriptions.reduce(
-              (acc, sub) => {
-                acc[sub.id] = sub;
-                return acc;
-              },
-              {} as Record<string, Subscription>
-            ),
-            metadata: get().crdtMetadata || {},
-          };
+        set((state) => ({
+          pauseHistory: state.pauseHistory.map((record) =>
+            record.id === activePause.id ? updatedRecord : record
+          ),
+          subscriptions: state.subscriptions.map((sub) => {
+            if (sub.id !== id) return sub;
+            const shiftedNextBillingDate = new Date(
+              sub.nextBillingDate.getTime() + nextDays * 24 * 60 * 60 * 1000
+            );
+            return {
+              ...sub,
+              isActive: true,
+              nextBillingDate: shiftedNextBillingDate,
+              updatedAt: now,
+            };
+          }),
+        }));
+        get().calculateStats();
+        return updatedRecord;
+      },
+
+      getPauseHistory: (subscriptionId) => {
+        const history = get().pauseHistory;
+        if (!subscriptionId) return history;
+        return history.filter((record) => record.subscriptionId === subscriptionId);
+      },
 
           await syncRenewalReminders(get().subscriptions);
           const isAuthenticated = useAuthStore.getState().isAuthenticated;
@@ -511,13 +678,20 @@ export const useSubscriptionStore = create<SubscriptionState>()(
               }
             : await mockSyncApiCall(localState);
           const subscriptionsArray = Object.values(mergedState.subscriptions);
+      getActivePause: (subscriptionId) =>
+        get().pauseHistory.find(
+          (record) =>
+            record.subscriptionId === subscriptionId &&
+            (record.state === PauseState.PAUSED || record.status === 'active')
+        ),
 
-          set({
-            subscriptions: subscriptionsArray,
-            crdtMetadata: mergedState.metadata,
-            syncStatus: 'idle',
-            isLoading: false,
-          });
+      recordLifecycleEvent: (subscriptionId, type, details) => {
+        const event = createLifecycleEvent(subscriptionId, type, details);
+        set((state) => ({
+          lifecycleHistory: [...(state.lifecycleHistory ?? []), event],
+        }));
+        return event;
+      },
 
           get().calculateStats();
           await useCalendarStore.getState().syncSubscriptions(get().subscriptions);
@@ -530,6 +704,13 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             error: appError,
           });
         }
+      getLifecycleHistory: (subscriptionId) => {
+        const events = get().lifecycleHistory ?? [];
+        return sortLifecycleHistory(
+          subscriptionId
+            ? events.filter((event) => event.subscriptionId === subscriptionId)
+            : events
+        );
       },
 
       previewPlanChange: (
@@ -577,30 +758,20 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             );
           }
 
-          const timestamp = Date.now();
-          const currentMeta =
-            (get().crdtMetadata || {})[id] ||
-            SubscriptionCRDT.createMetadata(sub, timestamp - 1000);
-          const updatedMetadata = SubscriptionCRDT.updateMetadata(currentMeta, updates, timestamp);
-
           set((state) => ({
             subscriptions: state.subscriptions.map((s) => (s.id === id ? { ...s, ...updates } : s)),
-            crdtMetadata: {
-              ...(state.crdtMetadata || {}),
-              [id]: updatedMetadata,
-            },
-            syncStatus: 'pending',
             creditMemos: updatedCreditMemos,
             prorationPreview: null,
             isLoading: false,
           }));
 
+          get().recordLifecycleEvent(
+            id,
+            'plan_changed',
+            `${sub.price} ${sub.currency} â†’ ${newPlanData.price ?? sub.price} ${sub.currency} (${effectiveDate})`
+          );
           get().calculateStats();
           await syncRenewalReminders(get().subscriptions);
-
-          if (networkMonitor.isOnline()) {
-            await get().syncWithServer();
-          }
         } catch (error) {
           const appError = errorHandler.handleError(error as Error, {
             action: 'executePlanChange',
@@ -615,7 +786,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
         const memo = get().creditMemos[id];
         if (!sub || !memo || memo.applied) return;
 
-        const { updatedMemo } = applyCreditMemo(sub.price, memo);
+        const { finalCharge, updatedMemo } = applyCreditMemo(sub.price, memo);
 
         set((state) => ({
           creditMemos: {
@@ -623,178 +794,8 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             [id]: updatedMemo,
           },
         }));
-      },
 
-      queuePlanChange: (
-        id: string,
-        newPlanData: Partial<Subscription>,
-        effectiveDate: ProrationEffectiveType
-      ) => {
-        const sub = get().subscriptions.find((s) => s.id === id);
-        if (!sub) throw new Error('Subscription not found');
-        const preview = previewProration(
-          sub,
-          newPlanData.price ?? sub.price,
-          effectiveDate === 'end_of_period' ? 'end_of_period' : 'immediate'
-        );
-        const change: SubscriptionChange = {
-          id: generateUniqueId(),
-          subscriptionId: id,
-          fromPrice: sub.price,
-          toPrice: newPlanData.price ?? sub.price,
-          effectiveType: effectiveDate,
-          status: 'pending',
-          proration: preview,
-          createdAt: new Date(),
-          newPlanData,
-        };
-        set((state) => ({
-          planChanges: [...(state.planChanges || []), change],
-        }));
-      },
-
-      approvePlanChange: async (changeId: string) => {
-        const change = (get().planChanges || []).find((c) => c.id === changeId);
-        if (!change) throw new Error('Change request not found');
-        if (change.status !== 'pending') throw new Error('Change request is not pending');
-
-        await get().executePlanChange(
-          change.subscriptionId,
-          change.newPlanData,
-          change.effectiveType === 'end_of_period' ? 'end_of_period' : 'immediate'
-        );
-
-        set((state) => ({
-          planChanges: (state.planChanges || []).map((c) =>
-            c.id === changeId ? { ...c, status: 'executed' } : c
-          ),
-        }));
-      },
-
-      rejectPlanChange: (changeId: string) => {
-        set((state) => ({
-          planChanges: (state.planChanges || []).map((c) =>
-            c.id === changeId ? { ...c, status: 'rejected' } : c
-          ),
-        }));
-      },
-
-      getChangeHistory: (subscriptionId: string) => {
-        return (get().planChanges || []).filter((c) => c.subscriptionId === subscriptionId);
-      },
-
-      pauseSubscription: (id: string, durationDays: number, reason?: string) => {
-        const sub = get().subscriptions.find((s) => s.id === id);
-        if (!sub) throw new Error('Subscription not found');
-
-        const billingAdjustment = (sub.price / 30) * durationDays;
-        const plannedResumeDate = new Date();
-        plannedResumeDate.setDate(plannedResumeDate.getDate() + durationDays);
-
-        const record: PauseRecord = {
-          id: `pause_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-          subscriptionId: id,
-          pausedAt: new Date(),
-          plannedResumeDate,
-          reason,
-          billingAdjustment: Math.round(billingAdjustment * 100) / 100,
-          status: 'active',
-        };
-
-        set((state) => ({
-          subscriptions: state.subscriptions.map((s) =>
-            s.id === id ? { ...s, isActive: false, updatedAt: new Date() } : s
-          ),
-          pauseRecords: [...state.pauseRecords, record],
-        }));
-
-        get().calculateStats();
-        get().calculatePauseAnalytics();
-      },
-
-      resumeSubscription: (id: string) => {
-        const sub = get().subscriptions.find((s) => s.id === id);
-        if (!sub) throw new Error('Subscription not found');
-
-        const activePause = get().pauseRecords.find(
-          (p) => p.subscriptionId === id && p.status === 'active'
-        );
-
-        if (activePause) {
-          const resumeAt = new Date();
-          const pauseDays = Math.ceil(
-            (resumeAt.getTime() - new Date(activePause.pausedAt).getTime()) / (1000 * 60 * 60 * 24)
-          );
-          const actualAdjustment = (sub.price / 30) * pauseDays;
-
-          set((state) => ({
-            pauseRecords: state.pauseRecords.map((p) =>
-              p.id === activePause.id
-                ? {
-                    ...p,
-                    resumeAt,
-                    status: 'resumed' as const,
-                    billingAdjustment: Math.round(actualAdjustment * 100) / 100,
-                  }
-                : p
-            ),
-          }));
-        }
-
-        set((state) => ({
-          subscriptions: state.subscriptions.map((s) =>
-            s.id === id ? { ...s, isActive: true, updatedAt: new Date() } : s
-          ),
-        }));
-
-        get().calculateStats();
-        get().calculatePauseAnalytics();
-      },
-
-      getPauseHistory: (subscriptionId: string) => {
-        return (get().pauseRecords || []).filter((p) => p.subscriptionId === subscriptionId);
-      },
-
-      calculatePauseAnalytics: (subscriptionId?: string) => {
-        const records = subscriptionId
-          ? (get().pauseRecords || []).filter((p) => p.subscriptionId === subscriptionId)
-          : get().pauseRecords || [];
-
-        const totalPauses = records.length;
-        const totalResumes = records.filter((p) => p.status === 'resumed').length;
-        const activePauses = records.filter((p) => p.status === 'active').length;
-
-        const pauseRate =
-          totalPauses > 0
-            ? Math.round((totalPauses / Math.max(totalPauses + totalResumes, 1)) * 100)
-            : 0;
-        const resumeRate = totalPauses > 0 ? Math.round((totalResumes / totalPauses) * 100) : 0;
-
-        const resumedRecords = records.filter((p) => p.resumeAt && p.pausedAt);
-        const avgDuration =
-          resumedRecords.length > 0
-            ? resumedRecords.reduce((sum, p) => {
-                const days = Math.ceil(
-                  (new Date(p.resumeAt!).getTime() - new Date(p.pausedAt).getTime()) /
-                    (1000 * 60 * 60 * 24)
-                );
-                return sum + days;
-              }, 0) / resumedRecords.length
-            : 0;
-
-        const totalBillingAdjusted = records.reduce((sum, p) => sum + p.billingAdjustment, 0);
-
-        const analytics: PauseAnalytics = {
-          totalPauses,
-          totalResumes,
-          pauseRate,
-          resumeRate,
-          averagePauseDurationDays: Math.round(avgDuration * 10) / 10,
-          activePauses,
-          totalBillingAdjusted: Math.round(totalBillingAdjusted * 100) / 100,
-        };
-
-        set({ pauseAnalytics: analytics });
+        console.log(`Applied credit: final charge ${finalCharge}`);
       },
 
       addSubscription: async (data: SubscriptionFormData) => {
@@ -805,40 +806,35 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             ...data,
             isActive: true,
             notificationsEnabled: data.notificationsEnabled !== false,
-            chainType: data.chainType,
-            chainId: data.chainId,
             createdAt: new Date(),
             updatedAt: new Date(),
           };
 
-          const timestamp = Date.now();
-          const newMetadata = SubscriptionCRDT.createMetadata(newSubscription, timestamp);
-
           set((state) => ({
             subscriptions: [...state.subscriptions, newSubscription],
-            crdtMetadata: {
-              ...(state.crdtMetadata || {}),
-              [newSubscription.id]: newMetadata,
-            },
+            crdtMetadata: stampCrdtMetadata(state.crdtMetadata, newSubscription),
             syncStatus: 'pending',
             isLoading: false,
           }));
 
+          get().recordLifecycleEvent(
+            newSubscription.id,
+            'created',
+            `${newSubscription.name} added`
+          );
           get().calculateStats();
           await syncRenewalReminders(get().subscriptions);
+          await notifySubscriptionEvent(SUBSCRIPTION_EVENT.ADDED, newSubscription);
           await useCalendarStore.getState().syncSubscriptionToCalendars(newSubscription);
 
+          // Gamification Triggers
           const gamificationStore = useGamificationStore.getState();
-          gamificationStore.addPoints(10);
+          gamificationStore.addPoints(10); // 10 points for adding a subscription
           gamificationStore.checkAchievements(AchievementTrigger.SUBSCRIPTION_ADDED, {
             totalSubscriptions: get().subscriptions.length,
             price: data.price,
             category: data.category,
           });
-
-          if (networkMonitor.isOnline()) {
-            await get().syncWithServer();
-          }
         } catch (error) {
           const appError = errorHandler.handleError(error as Error, {
             action: 'addSubscription',
@@ -852,43 +848,75 @@ export const useSubscriptionStore = create<SubscriptionState>()(
         }
       },
 
+      addFromTemplate: async (callerId, templateId, overrides = {}, extraData = {}) => {
+        const { usePlanTemplateStore } = await import('./planTemplateStore');
+        const templateStore = usePlanTemplateStore.getState();
+
+        // Resolve template â†’ concrete plan params
+        const resolved = templateStore.instantiate(callerId, templateId, overrides);
+
+        const formData: SubscriptionFormData = {
+          name: resolved.name,
+          description: resolved.description,
+          category: resolved.category,
+          price: resolved.price,
+          currency: resolved.currency,
+          billingCycle: resolved.billingCycle,
+          nextBillingDate: new Date(),
+          notificationsEnabled: true,
+          isCryptoEnabled: false,
+          ...extraData,
+        };
+
+        await get().addSubscription(formData);
+
+        // Record that a subscription was started against the template
+        templateStore.recordSubscription(templateId, resolved.price);
+
+        return resolved;
+      },
+
       updateSubscription: async (id: string, data: Partial<Subscription>) => {
         set({ isLoading: true, error: null });
         try {
-          const sub = get().subscriptions.find((s) => s.id === id);
-          if (!sub) throw new Error('Subscription not found');
-
-          const updatedSubscription = {
-            ...sub,
-            ...data,
-            updatedAt: new Date(),
-          };
-
-          const timestamp = Date.now();
-          const currentMeta =
-            (get().crdtMetadata || {})[id] ||
-            SubscriptionCRDT.createMetadata(sub, timestamp - 1000);
-          const updatedMetadata = SubscriptionCRDT.updateMetadata(currentMeta, data, timestamp);
-
-          set((state) => ({
-            subscriptions: state.subscriptions.map((s) => (s.id === id ? updatedSubscription : s)),
-            crdtMetadata: {
-              ...(state.crdtMetadata || {}),
-              [id]: updatedMetadata,
-            },
-            syncStatus: 'pending',
-            isLoading: false,
-          }));
+          const previous = get().subscriptions.find((sub) => sub.id === id);
+          set((state) => {
+            const next = state.subscriptions.map((sub) =>
+              sub.id === id ? { ...sub, ...data, updatedAt: new Date() } : sub
+            );
+            const updated = next.find((sub) => sub.id === id);
+            return {
+              subscriptions: next,
+              crdtMetadata: updated
+                ? stampCrdtMetadata(state.crdtMetadata, updated, data)
+                : state.crdtMetadata,
+              syncStatus: 'pending' as SubscriptionSyncStatus,
+              isLoading: false,
+            };
+          });
 
           get().calculateStats();
           await syncRenewalReminders(get().subscriptions);
-          const updated = get().subscriptions.find((s) => s.id === id);
-          if (updated) {
-            await useCalendarStore.getState().syncSubscriptionToCalendars(updated);
+          const updatedSubscription = get().subscriptions.find((sub) => sub.id === id);
+          if (
+            updatedSubscription &&
+            data.price !== undefined &&
+            previous &&
+            previous.price !== data.price
+          ) {
+            get().recordLifecycleEvent(
+              id,
+              'price_changed',
+              `${previous.price} ${updatedSubscription.currency} â†’ ${data.price} ${updatedSubscription.currency}`
+            );
+            await notifySubscriptionEvent(SUBSCRIPTION_EVENT.PRICE_CHANGED, updatedSubscription, {
+              previousPrice: previous.price,
+            });
+          } else if (updatedSubscription) {
+            get().recordLifecycleEvent(id, 'updated');
           }
-
-          if (networkMonitor.isOnline()) {
-            await get().syncWithServer();
+          if (updatedSubscription) {
+            await useCalendarStore.getState().syncSubscriptionToCalendars(updatedSubscription);
           }
         } catch (error) {
           const appError = errorHandler.handleError(error as Error, {
@@ -907,43 +935,35 @@ export const useSubscriptionStore = create<SubscriptionState>()(
         set({ isLoading: true, error: null });
         try {
           const current = get().subscriptions.find((sub) => sub.id === id);
-          if (!current) throw new Error('Subscription not found');
-
-          const timestamp = Date.now();
-          const currentMeta =
-            (get().crdtMetadata || {})[id] ||
-            SubscriptionCRDT.createMetadata(current, timestamp - 1000);
-          const updatedMetadata = {
-            ...currentMeta,
-            deletedAt: timestamp,
-          };
-
-          useSupportStore
-            .getState()
-            .createTicket(
-              createSupportEvent(current, 'cancellation', [
-                'Cancellation requested from subscription management',
-                'Subscription marked for removal',
-              ])
-            );
+          if (current) {
+            useSupportStore
+              .getState()
+              .createTicket(
+                createSupportEvent(current, 'cancellation', [
+                  'Cancellation requested from subscription management',
+                  'Subscription marked for removal',
+                ])
+              );
+          }
 
           set((state) => ({
             subscriptions: state.subscriptions.filter((sub) => sub.id !== id),
-            crdtMetadata: {
-              ...(state.crdtMetadata || {}),
-              [id]: updatedMetadata,
-            },
+            crdtMetadata: tombstoneCrdtMetadata(state.crdtMetadata, id),
             syncStatus: 'pending',
             isLoading: false,
           }));
 
+          get().recordLifecycleEvent(
+            id,
+            'cancelled',
+            current ? `${current.name} removed` : undefined
+          );
           get().calculateStats();
           await syncRenewalReminders(get().subscriptions);
-          await useCalendarStore.getState().removeSubscriptionFromCalendars(id);
-
-          if (networkMonitor.isOnline()) {
-            await get().syncWithServer();
+          if (current) {
+            await notifySubscriptionEvent(SUBSCRIPTION_EVENT.CANCELLED, current);
           }
+          await useCalendarStore.getState().removeSubscriptionFromCalendars(id);
         } catch (error) {
           const appError = errorHandler.handleError(error as Error, {
             action: 'deleteSubscription',
@@ -956,63 +976,105 @@ export const useSubscriptionStore = create<SubscriptionState>()(
         }
       },
 
-      toggleSubscriptionStatus: async (id: string) => {
-        set({ isLoading: true, error: null });
-        try {
-          const sub = get().subscriptions.find((s) => s.id === id);
-          if (!sub) throw new Error('Subscription not found');
+        toggleSubscriptionStatus: async (id: string) => {
+    const sub = get().subscriptions.find((s) => s.id === id);
+    if (!sub) return;
+    if ((sub as any).status === SubscriptionLifecycleStatus.PAUSED || sub.isPaused || !sub.isActive) {
+      await get().resumeSubscriptionWithState(id);
+    } else {
+      await get().pauseSubscriptionWithState(id);
+    }
+  },
 
-          const updatedSubscription = {
-            ...sub,
-            isActive: !sub.isActive,
-            updatedAt: new Date(),
-          };
+  pauseSubscriptionWithState: async (
+    id: string,
+    opts?: { durationDays?: number; reason?: string; resumeAt?: Date }
+  ) => {
+    set({ isLoading: true, error: null });
+    try {
+      const now = new Date();
+      const current = get().subscriptions.find((s) => s.id === id);
+      if (!current) throw new Error('Subscription not found');
+      const updatedSubscriptions = get().subscriptions.map((sub) =>
+        sub.id === id
+          ? ({
+              ...sub,
+              isActive: false,
+              isPaused: true,
+              status: SubscriptionLifecycleStatus.PAUSED,
+              pausedAt: now,
+              pausedUntil: opts?.resumeAt,
+              pauseDurationDays: opts?.durationDays,
+              pauseReason: opts?.reason,
+              pauseStateSnapshot: {
+                nextBillingDate: new Date(sub.nextBillingDate),
+                notificationsEnabled: sub.notificationsEnabled ?? true,
+                isActive: sub.isActive,
+                capturedAt: now,
+              },
+              updatedAt: now,
+            } as any)
+          : sub
+      );
+      const lifecycleHistory = appendLifecycleEvent(
+        get().lifecycleHistory,
+        id,
+        createLifecycleEvent(id, 'paused', { description: `${current.name} paused`, metadata: { source: 'pauseSubscriptionWithState' } })
+      );
+      set({ subscriptions: updatedSubscriptions, lifecycleHistory, isLoading: false });
+      get().calculateStats();
+      await syncRenewalReminders(get().subscriptions);
+      const updated = get().subscriptions.find((s) => s.id === id);
+      if (updated) await useCalendarStore.getState().syncSubscriptionToCalendars(updated);
+    } catch (error) {
+      set({ error: errorHandler.handleError(error as Error, { action: 'pauseSubscriptionWithState', subscriptionId: id }), isLoading: false });
+    }
+  },
 
-          const timestamp = Date.now();
-          const currentMeta =
-            (get().crdtMetadata || {})[id] ||
-            SubscriptionCRDT.createMetadata(sub, timestamp - 1000);
-          const updatedMetadata = SubscriptionCRDT.updateMetadata(
-            currentMeta,
-            { isActive: !sub.isActive },
-            timestamp
-          );
-
-          set((state) => ({
-            subscriptions: state.subscriptions.map((s) => (s.id === id ? updatedSubscription : s)),
-            crdtMetadata: {
-              ...(state.crdtMetadata || {}),
-              [id]: updatedMetadata,
-            },
-            syncStatus: 'pending',
-            isLoading: false,
-          }));
-
-          get().calculateStats();
-          await syncRenewalReminders(get().subscriptions);
-          const updated = get().subscriptions.find((s) => s.id === id);
-          if (updated) {
-            await useCalendarStore.getState().syncSubscriptionToCalendars(updated);
-          }
-
-          if (networkMonitor.isOnline()) {
-            await get().syncWithServer();
-          }
-        } catch (error) {
-          const appError = errorHandler.handleError(error as Error, {
-            action: 'toggleSubscriptionStatus',
-            subscriptionId: id,
-          });
-          set({
-            error: appError,
-            isLoading: false,
-          });
-        }
-      },
-
-      recordBillingOutcome: async (id: string, outcome: 'success' | 'failed') => {
+  resumeSubscriptionWithState: async (id: string) => {
+    set({ isLoading: true, error: null });
+    try {
+      const now = new Date();
+      const current = get().subscriptions.find((s) => s.id === id);
+      if (!current) throw new Error('Subscription not found');
+      const updatedSubscriptions = get().subscriptions.map((sub) => {
+        if (sub.id !== id) return sub;
+        const snap = (sub as any).pauseStateSnapshot;
+        let nextBillingDate = snap?.nextBillingDate ? new Date(snap.nextBillingDate) : new Date(sub.nextBillingDate);
+        while (nextBillingDate.getTime() < now.getTime()) nextBillingDate = advanceBillingDate(nextBillingDate, sub.billingCycle);
+        return {
+          ...sub,
+          isActive: true,
+          isPaused: false,
+          status: SubscriptionLifecycleStatus.ACTIVE,
+          nextBillingDate,
+          notificationsEnabled: snap?.notificationsEnabled ?? sub.notificationsEnabled ?? true,
+          pausedAt: undefined,
+          pausedUntil: undefined,
+          pauseDurationDays: undefined,
+          pauseReason: undefined,
+          pauseStateSnapshot: undefined,
+          updatedAt: now,
+        } as any;
+      });
+      const lifecycleHistory = appendLifecycleEvent(
+        get().lifecycleHistory,
+        id,
+        createLifecycleEvent(id, 'resumed', { description: `${current.name} resumed`, metadata: { source: 'resumeSubscriptionWithState' } })
+      );
+      set({ subscriptions: updatedSubscriptions, lifecycleHistory, isLoading: false });
+      get().calculateStats();
+      await syncRenewalReminders(get().subscriptions);
+      const updated = get().subscriptions.find((s) => s.id === id);
+      if (updated) await useCalendarStore.getState().syncSubscriptionToCalendars(updated);
+    } catch (error) {
+      set({ error: errorHandler.handleError(error as Error, { action: 'resumeSubscriptionWithState', subscriptionId: id }), isLoading: false });
+    }
+  },
+  recordBillingOutcome: async (id: string, outcome: 'success' | 'failed') => {
         const sub = get().subscriptions.find((s) => s.id === id);
         if (!sub) return;
+        const accountId = getDefaultAccountId();
 
         if (outcome === 'failed') {
           const dunningEntries = JSON.parse(
@@ -1028,13 +1090,6 @@ export const useSubscriptionStore = create<SubscriptionState>()(
               attempt <= 3 ? 'retry' : attempt <= 5 ? 'warn' : attempt <= 7 ? 'suspend' : 'cancel',
           };
           await AsyncStorage.setItem('subtrackr-dunning-entries', JSON.stringify(dunningEntries));
-
-          crossChainNotificationService.notifyPaymentFailed(
-            id,
-            sub.chainType ?? ChainType.EVM,
-            sub.chainId ?? 1,
-            `Attempt ${attempt}`
-          );
 
           if (sub.notificationsEnabled !== false) {
             await presentChargeFailedNotification(sub);
@@ -1054,13 +1109,6 @@ export const useSubscriptionStore = create<SubscriptionState>()(
         }
 
         if (outcome === 'success') {
-          crossChainNotificationService.notifyPaymentSuccess(
-            id,
-            sub.chainType ?? ChainType.EVM,
-            sub.chainId ?? 1,
-            sub.price.toString()
-          );
-
           const hasDunningEntry = await AsyncStorage.getItem('subtrackr-dunning-entries');
           if (hasDunningEntry) {
             await AsyncStorage.removeItem('subtrackr-dunning-entries');
@@ -1070,8 +1118,12 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           }
           await presentChargeSuccessNotification(sub);
           const billingPeriod = buildBillingPeriod(sub);
-          const next = advanceBillingDate(new Date(sub.nextBillingDate), sub.billingCycle);
-          const simulatedGas = 0.01 + Math.random() * 0.005;
+          const next = calculateNextBillingDate(
+            new Date(sub.nextBillingDate),
+            sub.billingCycle,
+            sub.billingDayOfMonth
+          );
+          const simulatedGas = 0.01 + Math.random() * 0.005; // Simulate 0.01 - 0.015 XLM gas
           set((state) => ({
             subscriptions: state.subscriptions.map((s) =>
               s.id === id
@@ -1094,7 +1146,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             await useCalendarStore.getState().syncSubscriptionToCalendars(updatedSubscription);
           }
 
-          await useInvoiceStore.getState().generateInvoiceFromSubscription(
+          const invoice = await useInvoiceStore.getState().generateInvoiceFromSubscription(
             {
               subscription: sub,
               period: billingPeriod,
@@ -1104,6 +1156,13 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             },
             0
           );
+
+          const creditApplication = await get().applyCreditToInvoice(invoice.id, sub.id, accountId);
+          if (creditApplication?.remainingDue > 0) {
+            await useInvoiceStore.getState().updateInvoiceStatus(invoice.id, InvoiceStatus.PARTIAL);
+          } else if (creditApplication?.appliedAmount && creditApplication.appliedAmount > 0) {
+            await useInvoiceStore.getState().updateInvoiceStatus(invoice.id, InvoiceStatus.PAID);
+          }
         } else {
           useSupportStore
             .getState()
@@ -1117,10 +1176,244 @@ export const useSubscriptionStore = create<SubscriptionState>()(
         }
       },
 
+      getCreditAccount: (accountId) => {
+        const resolvedAccountId = accountId ?? getDefaultAccountId();
+        const accounts = get().creditAccounts;
+        return (
+          accounts[resolvedAccountId] ?? buildCreditAccount(resolvedAccountId, getDefaultCurrency())
+        );
+      },
+
+      setCreditPolicy: async (policy, accountId) => {
+        set({ isLoading: true, error: null });
+        try {
+          const resolvedAccountId = accountId ?? getDefaultAccountId();
+          set((state) => {
+            const accounts = ensureCreditAccount(state.creditAccounts, resolvedAccountId);
+            const current = accounts[resolvedAccountId];
+            return {
+              creditAccounts: {
+                ...accounts,
+                [resolvedAccountId]: {
+                  ...current,
+                  policy: {
+                    ...current.policy,
+                    ...policy,
+                  },
+                  revision: current.revision + 1,
+                },
+              },
+              isLoading: false,
+            };
+          });
+        } catch (error) {
+          set({
+            error: errorHandler.handleError(error as Error, {
+              action: 'setCreditPolicy',
+              metadata: { policy, accountId },
+            }),
+            isLoading: false,
+          });
+        }
+      },
+
+      purchaseCredit: async (input, accountId) => {
+        set({ isLoading: true, error: null });
+        try {
+          const resolvedAccountId = accountId ?? getDefaultAccountId();
+          set((state) => {
+            const accounts = ensureCreditAccount(state.creditAccounts, resolvedAccountId);
+            const current = accounts[resolvedAccountId];
+            const nextAccount = purchaseCredit(current, {
+              ...input,
+              currency: input.currency ?? current.currency,
+              expectedRevision: input.expectedRevision ?? current.revision,
+            });
+            return {
+              creditAccounts: {
+                ...accounts,
+                [resolvedAccountId]: nextAccount,
+              },
+              isLoading: false,
+            };
+          });
+
+          if (input.subscriptionId) {
+            const applied = await applyCreditsAcrossOpenInvoices(
+              get(),
+              resolvedAccountId,
+              input.subscriptionId
+            );
+            set((state) => ({
+              creditAccounts: {
+                ...state.creditAccounts,
+                [resolvedAccountId]: applied.account,
+              },
+            }));
+          }
+        } catch (error) {
+          set({
+            error: errorHandler.handleError(error as Error, {
+              action: 'purchaseCredit',
+              metadata: { input, accountId },
+            }),
+            isLoading: false,
+          });
+        }
+      },
+
+      transferCredit: async (input, recipientAccountId, accountId) => {
+        set({ isLoading: true, error: null });
+        try {
+          const sourceAccountId = accountId ?? getDefaultAccountId();
+          set((state) => {
+            const accounts = ensureCreditAccount(
+              ensureCreditAccount(state.creditAccounts, sourceAccountId),
+              recipientAccountId
+            );
+            const source = accounts[sourceAccountId];
+            const target = accounts[recipientAccountId];
+            const next = transferCredit(source, target, {
+              ...input,
+              currency: input.currency ?? source.currency,
+              expectedRevision: input.expectedRevision ?? source.revision,
+            });
+            return {
+              creditAccounts: {
+                ...accounts,
+                [sourceAccountId]: next.source,
+                [recipientAccountId]: next.target,
+              },
+              isLoading: false,
+            };
+          });
+        } catch (error) {
+          set({
+            error: errorHandler.handleError(error as Error, {
+              action: 'transferCredit',
+              metadata: { input, recipientAccountId, accountId },
+            }),
+            isLoading: false,
+          });
+        }
+      },
+
+      applyCreditToInvoice: async (invoiceId, subscriptionId, accountId) => {
+        const resolvedAccountId = accountId ?? getDefaultAccountId();
+        const invoices = useInvoiceStore.getState().invoices;
+        const invoice = invoices.find((entry) => entry.id === invoiceId);
+        if (!invoice) return null;
+
+        const state = get();
+        const accounts = ensureCreditAccount(state.creditAccounts, resolvedAccountId);
+        const current = accounts[resolvedAccountId];
+        const result = applyCreditToInvoice(current, {
+          invoiceId,
+          subscriptionId,
+          invoiceTotal: invoice.total,
+          currency: invoice.currency,
+          reference: `invoice:${invoice.invoiceNumber}`,
+          note: 'Manual or automatic credit application',
+          expectedRevision: current.revision,
+        });
+
+        if (!result.application || result.appliedAmount <= 0) return result;
+
+        set((currentState) => ({
+          creditAccounts: {
+            ...currentState.creditAccounts,
+            [resolvedAccountId]: result.account,
+          },
+        }));
+
+        await useInvoiceStore
+          .getState()
+          .updateInvoiceStatus(
+            invoice.id,
+            result.remainingDue > 0 ? InvoiceStatus.PARTIAL : InvoiceStatus.PAID
+          );
+
+        return result;
+      },
+
+      expireCredits: async (accountId) => {
+        set({ isLoading: true, error: null });
+        try {
+          const resolvedAccountId = accountId ?? getDefaultAccountId();
+          const state = get();
+          const accounts = ensureCreditAccount(state.creditAccounts, resolvedAccountId);
+          const current = accounts[resolvedAccountId];
+          const result = expireCredits(current);
+          set((currentState) => ({
+            creditAccounts: {
+              ...currentState.creditAccounts,
+              [resolvedAccountId]: result.account,
+            },
+            isLoading: false,
+          }));
+          if (result.notificationMessage) {
+            await presentLocalNotification({
+              title: 'Credits expired',
+              body: result.notificationMessage,
+              data: {
+                accountId: resolvedAccountId,
+                expiredAmount: result.expiredAmount,
+              },
+            });
+          }
+        } catch (error) {
+          set({
+            error: errorHandler.handleError(error as Error, {
+              action: 'expireCredits',
+              metadata: { accountId },
+            }),
+            isLoading: false,
+          });
+        }
+      },
+
+      syncWithServer: async () => {
+        if (!networkMonitor.isOnline()) {
+          set({ syncStatus: 'pending' });
+          return;
+        }
+
+        set({ syncStatus: 'syncing', error: null });
+        try {
+          const { subscriptions, crdtMetadata } = get();
+          const localState = {
+            subscriptions: Object.fromEntries(subscriptions.map((sub) => [sub.id, sub])),
+            metadata: crdtMetadata,
+          };
+          const merged = SubscriptionCRDT.merge(localState, localState);
+          const mergedList = Object.values(merged.subscriptions).map((sub) =>
+            normalizeSubscription(sub)
+          );
+
+          set({
+            subscriptions: mergedList.length > 0 ? mergedList : subscriptions,
+            crdtMetadata: merged.metadata,
+            syncStatus: 'idle',
+          });
+          get().calculateStats();
+        } catch (error) {
+          set({
+            syncStatus: 'error',
+            error: errorHandler.handleError(error as Error, {
+              action: 'syncWithServer',
+            }),
+          });
+          throw error;
+        }
+      },
+
       fetchSubscriptions: async () => {
         set({ isLoading: true, error: null });
         try {
           await new Promise((resolve) => setTimeout(resolve, 1000));
+          if (get().syncStatus === 'pending') {
+            await get().syncWithServer();
+          }
           set({ isLoading: false });
           get().calculateStats();
           await syncRenewalReminders(get().subscriptions);
@@ -1138,6 +1431,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
       calculateStats: () => {
         const { subscriptions } = get();
 
+        // Safety check: ensure subscriptions is an array
         if (!subscriptions || !Array.isArray(subscriptions)) {
           set({
             stats: {
@@ -1145,10 +1439,7 @@ export const useSubscriptionStore = create<SubscriptionState>()(
               totalMonthlySpend: 0,
               totalYearlySpend: 0,
               categoryBreakdown: {} as Record<SubscriptionCategory, number>,
-              chainBreakdown: { stellar: 0, evm: {} },
-              crossChainTotalMonthlySpend: 0,
-              crossChainTotalYearlySpend: 0,
-            } as SubscriptionStats,
+            },
           });
           return;
         }
@@ -1158,49 +1449,25 @@ export const useSubscriptionStore = create<SubscriptionState>()(
         const { preferredCurrency, exchangeRates } = useSettingsStore.getState();
         const rates = exchangeRates?.rates || {};
 
-        let totalMonthlySpend = 0;
-        let totalYearlySpend = 0;
-        const chainBreakdown: ChainSpendBreakdown = { stellar: 0, evm: {} };
-
-        for (const sub of activeSubs) {
+        const totalMonthlySpend = activeSubs.reduce((total, sub) => {
           const priceInPreferred = currencyService.convert(
             sub.price,
             sub.currency,
             preferredCurrency,
             rates
           );
+          return total + monthlyEquivalent(priceInPreferred, sub.billingCycle);
+        }, 0);
 
-          let monthlyAmount = 0;
-          let yearlyAmount = 0;
-
-          if (sub.billingCycle === 'monthly') {
-            monthlyAmount = priceInPreferred;
-            yearlyAmount = priceInPreferred * BILLING_CONVERSIONS.MONTHS_PER_YEAR;
-          } else if (sub.billingCycle === 'yearly') {
-            monthlyAmount = priceInPreferred / 12;
-            yearlyAmount = priceInPreferred;
-          } else if (sub.billingCycle === 'weekly') {
-            monthlyAmount = priceInPreferred * BILLING_CONVERSIONS.WEEKS_PER_MONTH;
-            yearlyAmount = priceInPreferred * BILLING_CONVERSIONS.WEEKS_PER_YEAR;
-          } else {
-            monthlyAmount = priceInPreferred;
-            yearlyAmount = priceInPreferred * BILLING_CONVERSIONS.MONTHS_PER_YEAR;
-          }
-
-          totalMonthlySpend += monthlyAmount;
-          totalYearlySpend += yearlyAmount;
-
-          const chainType = sub.chainType ?? ChainType.EVM;
-          const chainId = sub.chainId ?? 1;
-          if (chainType === ChainType.STELLAR) {
-            chainBreakdown.stellar += monthlyAmount;
-          } else {
-            if (!chainBreakdown.evm[chainId]) {
-              chainBreakdown.evm[chainId] = 0;
-            }
-            chainBreakdown.evm[chainId] += monthlyAmount;
-          }
-        }
+        const totalYearlySpend = activeSubs.reduce((total, sub) => {
+          const priceInPreferred = currencyService.convert(
+            sub.price,
+            sub.currency,
+            preferredCurrency,
+            rates
+          );
+          return total + yearlyEquivalent(priceInPreferred, sub.billingCycle);
+        }, 0);
 
         const categoryBreakdown = activeSubs.reduce(
           (acc, sub) => {
@@ -1222,42 +1489,71 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             totalYearlySpend,
             categoryBreakdown,
             totalGasSpent,
-            chainBreakdown,
-            crossChainTotalMonthlySpend: totalMonthlySpend,
-            crossChainTotalYearlySpend: totalYearlySpend,
-          } as SubscriptionStats,
+          },
         });
       },
     }),
     {
       name: STORAGE_KEY,
       version: STORE_VERSION,
-      storage: createJSONStorage(() => debouncedAsyncStorageAdapter),
+      storage: createJSONStorage(() => debouncedAsyncStorage),
       partialize: (state) =>
         serializeForStorage({
           subscriptions: state.subscriptions,
-          planChanges: state.planChanges,
+          creditAccounts: state.creditAccounts,
+          pauseHistory: state.pauseHistory,
+          lifecycleHistory: state.lifecycleHistory,
           crdtMetadata: state.crdtMetadata,
-          syncStatus: state.syncStatus,
         }),
       migrate: (persistedState, version) => migratePersistedState(persistedState, version),
       merge: (persistedState, currentState) => ({
         ...currentState,
         ...migratePersistedState(persistedState, STORE_VERSION),
       }),
-      onRehydrateStorage: () => (_state, error) => {
+      onRehydrateStorage: () => (state, error) => {
         if (error) {
-          console.warn('[subscriptionStore] Hydration error — resetting to defaults:', error);
           useSubscriptionStore.setState({
-            subscriptions: [],
-            planChanges: [],
+            error: errorHandler.createError(
+              new Error('Stored subscription data is corrupted. Loaded fallback data.'),
+              { action: 'rehydrateSubscriptions' },
+              true
+            ),
+            subscriptions: [...dummySubscriptions],
+            creditAccounts: {},
             isLoading: false,
-            error: null,
-            prorationPreview: null,
-            creditMemos: {},
           });
+          useSubscriptionStore.getState().calculateStats();
+          void syncRenewalReminders(useSubscriptionStore.getState().subscriptions);
+          return;
         }
+
+        const subscriptions = Array.isArray(state?.subscriptions)
+          ? state.subscriptions
+          : [...dummySubscriptions];
+        const creditAccounts =
+          state?.creditAccounts && typeof state.creditAccounts === 'object'
+            ? state.creditAccounts
+            : {};
+        const pauseHistory = Array.isArray(
+          (state as { pauseHistory?: PauseRecord[] } | undefined)?.pauseHistory
+        )
+          ? ((state as { pauseHistory?: PauseRecord[] }).pauseHistory ?? [])
+          : [];
+        useSubscriptionStore.setState({
+          subscriptions,
+          creditAccounts,
+          pauseHistory,
+          isLoading: false,
+          error: null,
+        });
+        useSubscriptionStore.getState().calculateStats();
+        void syncRenewalReminders(useSubscriptionStore.getState().subscriptions);
+        void useCalendarStore
+          .getState()
+          .syncSubscriptions(useSubscriptionStore.getState().subscriptions);
       },
     }
   )
 );
+
+

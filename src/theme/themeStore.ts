@@ -1,64 +1,164 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { asyncStorageAdapter } from '../utils/storage';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { darkTheme, lightTheme, builtInThemes, createBrandTheme } from './themes';
-import { buildThemeFromConfig, generateUniqueThemeId } from './customThemeBuilder';
+import { generateCssVariables } from './cssVariables';
+import { generateExtendedColors, generateUniqueThemeId } from './customThemeBuilder';
 import { getAccessibilityRating } from './accessibility';
-import { themeService } from '../services/themeService';
 import type {
   Theme,
   ThemeConfig,
-  BrandConfig,
-  ThemeMode,
-  ThemeVariantPair,
+  ThemeColors,
+  ThemeExport,
   ThemeExportData,
+  ThemeMode,
+  ThemePreviewConfig,
   ThemePreviewState,
+  ThemeVariantPair,
+  ThemeFont,
 } from './types';
 
-export type StoreThemeMode = ThemeMode | 'system';
+interface UpdateCustomThemeConfig {
+  colors?: Partial<ThemeColors>;
+  logoUri?: string;
+  font?: ThemeFont;
+}
 
 interface ThemeState {
   activeThemeId: string;
   customThemes: Theme[];
   themeVariantPairs: ThemeVariantPair[];
-  theme: Theme;
+  /** Live preview state (transient — never persisted). */
   preview: ThemePreviewState;
-  lastSyncedAt: string | null;
-  isSyncing: boolean;
+  /** Derived — always computed from activeThemeId + customThemes. */
+  theme: Theme;
 
+  /** Switch to a theme by ID. Falls back to dark if not found. */
   setTheme: (id: string) => void;
-  addBrandTheme: (brand: BrandConfig, id: string, name: string) => Theme;
-  updateCustomTheme: (id: string, config: Partial<ThemeConfig>) => void;
+  /** Set theme mode (light / dark). */
+  setThemeMode: (mode: ThemeMode) => void;
+  /** Toggle between dark and light built-in themes. */
+  toggleMode: () => void;
+  /**
+   * Create (or replace) a custom brand theme from a full BrandConfig.
+   * Logo URI and font are included when provided.
+   */
+  addBrandTheme: (
+    brand: {
+      primary: string;
+      secondary: string;
+      accent: string;
+      logoUri?: string;
+      font?: ThemeFont;
+    },
+    id: string,
+    name: string
+  ) => void;
+  /** Update colors / logo / font of an existing custom theme. */
+  updateCustomTheme: (id: string, config: UpdateCustomThemeConfig) => void;
+  /** Remove a custom theme. If it was active, falls back to dark. */
   removeCustomTheme: (id: string) => void;
-
-  addThemeVariantPair: (pair: ThemeVariantPair) => void;
-  removeThemeVariantPair: (pairId: string) => void;
-
-  startPreview: (config: Partial<ThemeConfig>) => void;
-  updatePreview: (config: Partial<ThemeConfig>) => void;
-  applyPreview: () => void;
-  discardPreview: () => void;
-
-  exportTheme: (theme: Theme) => ThemeExportData;
-  importTheme: (data: ThemeExportData) => void;
-
-  syncToApi: () => Promise<void>;
-  syncFromApi: () => Promise<void>;
-
+  /** All built-in + custom + variant-pair themes. */
   allThemes: () => Theme[];
-  getThemeById: (id: string) => Theme | undefined;
-  getVariantPair: (pairId: string) => ThemeVariantPair | undefined;
+  /** Begin previewing a theme configuration without committing it. */
+  startPreview: (config: ThemePreviewConfig) => void;
+  /** Update the configuration while previewing. */
+  updatePreview: (config: ThemePreviewConfig) => void;
+  /** Commit the preview as a new custom theme. */
+  applyPreview: () => void;
+  /** Discard the preview and restore the original theme. */
+  discardPreview: () => void;
+  /** Register a light/dark variant pair for a brand. */
+  addThemeVariantPair: (pair: ThemeVariantPair) => void;
+  /** Remove a variant pair (and its themes). Falls back to dark if active. */
+  removeThemeVariantPair: (sharedId: string) => void;
+  /** Look up a variant pair by its shared brand id. */
+  getVariantPair: (sharedId: string) => ThemeVariantPair | undefined;
+  /**
+   * Export a theme. Passing a theme id returns a serialisable JSON string;
+   * passing a Theme returns a structured ThemeExportData snapshot.
+   */
+  exportTheme: {
+    (id: string): string | null;
+    (theme: Theme): ThemeExportData;
+  };
+  /**
+   * Import a previously-exported theme. Accepts either a JSON string
+   * (classic envelope) or a ThemeExportData object. Returns the imported
+   * theme ID on success, or null on failure.
+   */
+  importTheme: {
+    (json: string): string | null;
+    (data: ThemeExportData): string | null;
+  };
 }
 
-function fullThemeList(custom: Theme[], variantPairs: ThemeVariantPair[]): Theme[] {
-  const pairThemes = variantPairs.flatMap((p) => [p.light, p.dark]);
-  return [...builtInThemes, ...custom, ...pairThemes];
+function resolveTheme(id: string, custom: Theme[]): Theme {
+  return [...builtInThemes, ...custom].find((t) => t.id === id) ?? darkTheme;
 }
 
-function resolveTheme(id: string, custom: Theme[], variantPairs: ThemeVariantPair[]): Theme {
-  const all = fullThemeList(custom, variantPairs);
-  return all.find((t) => t.id === id) ?? darkTheme;
+/** Regenerate derived fields (cssVariables, extendedColors, accessibility). */
+function refreshDerived(theme: Theme): Theme {
+  const next: Theme = {
+    ...theme,
+    extendedColors: generateExtendedColors(theme.colors, theme.mode),
+  };
+  next.cssVariables = generateCssVariables(next);
+  next.accessibility = getAccessibilityRating(next);
+  return next;
 }
+
+function exportDataForTheme(theme: Theme): ThemeExportData {
+  const config: ThemeConfig = {
+    colors: { ...theme.colors },
+    fonts: theme.fonts,
+    logo: theme.logo,
+    metadata: theme.metadata,
+  };
+  return {
+    version: '1.0.0',
+    exportedAt: new Date().toISOString(),
+    theme: {
+      [theme.mode === 'dark' ? 'dark' : 'light']: config,
+      shared: {
+        id: theme.id,
+        name: theme.name,
+        fonts: theme.fonts,
+        logo: theme.logo,
+        metadata: theme.metadata,
+        createdAt: theme.createdAt,
+        updatedAt: theme.updatedAt,
+      },
+    },
+  };
+}
+
+function themeFromExportData(data: ThemeExportData): Theme {
+  const mode: ThemeMode = data.theme.dark ? 'dark' : 'light';
+  const side = mode === 'dark' ? data.theme.dark : data.theme.light;
+  const base = mode === 'dark' ? darkTheme : lightTheme;
+  const colors: ThemeColors = { ...base.colors, ...(side?.colors ?? {}) };
+  const now = new Date().toISOString();
+  return refreshDerived({
+    ...base,
+    id: data.theme.shared.id,
+    name: data.theme.shared.name,
+    mode,
+    colors,
+    fonts: data.theme.shared.fonts ?? side?.fonts,
+    logo: data.theme.shared.logo ?? side?.logo,
+    metadata: data.theme.shared.metadata ?? side?.metadata,
+    isCustom: true,
+    createdAt: data.theme.shared.createdAt ?? now,
+    updatedAt: data.theme.shared.updatedAt ?? now,
+  });
+}
+
+const initialPreview: ThemePreviewState = {
+  isPreviewing: false,
+  originalThemeId: null,
+  previewConfig: null,
+};
 
 export const useThemeStore = create<ThemeState>()(
   persist(
@@ -66,70 +166,50 @@ export const useThemeStore = create<ThemeState>()(
       activeThemeId: darkTheme.id,
       customThemes: [],
       themeVariantPairs: [],
+      preview: initialPreview,
       theme: darkTheme,
-      preview: { isPreviewing: false, previewConfig: null, originalThemeId: null },
-      lastSyncedAt: null,
-      isSyncing: false,
 
       setTheme(id) {
-        const theme = resolveTheme(id, get().customThemes, get().themeVariantPairs);
+        const theme = resolveTheme(id, get().customThemes);
         set({ activeThemeId: id, theme });
+      },
+
+      setThemeMode(mode) {
+        const target = mode === 'dark' ? darkTheme : lightTheme;
+        set({ activeThemeId: target.id, theme: target });
+      },
+
+      toggleMode() {
+        const current = get().theme;
+        const target = current.mode === 'dark' ? lightTheme : darkTheme;
+        set({ activeThemeId: target.id, theme: target });
       },
 
       addBrandTheme(brand, id, name) {
         const base = get().theme.mode === 'dark' ? darkTheme : lightTheme;
         const newTheme = createBrandTheme(base, brand, id, name);
-        const accessible = getAccessibilityRating(newTheme);
-        const themeWithA11y = { ...newTheme, accessibility: accessible, isCustom: true };
-
-        set((s) => {
-          const customThemes = [...s.customThemes.filter((t) => t.id !== id), themeWithA11y];
-          return { customThemes, activeThemeId: id, theme: themeWithA11y };
-        });
-        return themeWithA11y;
+        set((s) => ({
+          customThemes: [...s.customThemes.filter((t) => t.id !== id), newTheme],
+          activeThemeId: id,
+          theme: newTheme,
+        }));
       },
 
       updateCustomTheme(id, config) {
         set((s) => {
-          const idx = s.customThemes.findIndex((t) => t.id === id);
-          if (idx === -1) return s;
-
-          const current = s.customThemes[idx];
-          const updatedTheme = buildThemeFromConfig(
-            {
-              colors: {
-                primary: config.colors?.primary || current.colors.primary,
-                secondary: config.colors?.secondary || current.colors.secondary,
-                accent: config.colors?.accent || current.colors.accent,
-                success: config.colors?.success || current.colors.success,
-                warning: config.colors?.warning || current.colors.warning,
-                error: config.colors?.error || current.colors.error,
-                background: config.colors?.background || current.colors.background,
-                surface: config.colors?.surface || current.colors.surface,
-                text: config.colors?.text || current.colors.text,
-                textSecondary: config.colors?.textSecondary || current.colors.textSecondary,
-              },
-              fonts: config.fonts || current.fonts,
-              logo: config.logo || current.logo,
-              metadata: config.metadata || current.metadata,
-            },
-            current.mode,
-            id,
-            current.name.replace(/\s*(Light|Dark)$/, '')
-          );
-
-          const accessible = getAccessibilityRating(updatedTheme);
-          const themeWithA11y = { ...updatedTheme, accessibility: accessible };
-
-          const customThemes = [...s.customThemes];
-          customThemes[idx] = themeWithA11y;
-
-          const newState: Partial<ThemeState> = { customThemes };
-          if (s.activeThemeId === id) {
-            newState.activeThemeId = id;
-            newState.theme = themeWithA11y;
-          }
-          return newState as ThemeState;
+          const existing = s.customThemes.find((t) => t.id === id);
+          if (!existing) return {};
+          const colors: ThemeColors = { ...existing.colors, ...(config.colors ?? {}) };
+          const updated = refreshDerived({
+            ...existing,
+            colors,
+            logoUri: config.logoUri ?? existing.logoUri,
+            font: config.font ?? existing.font,
+            updatedAt: new Date().toISOString(),
+          });
+          const customThemes = s.customThemes.map((t) => (t.id === id ? updated : t));
+          const theme = s.activeThemeId === id ? updated : s.theme;
+          return { customThemes, theme };
         });
       },
 
@@ -137,194 +217,191 @@ export const useThemeStore = create<ThemeState>()(
         set((s) => {
           const customThemes = s.customThemes.filter((t) => t.id !== id);
           const activeThemeId = s.activeThemeId === id ? darkTheme.id : s.activeThemeId;
-          const theme = resolveTheme(activeThemeId, customThemes, s.themeVariantPairs);
-          return { customThemes, activeThemeId, theme };
+          return { customThemes, activeThemeId, theme: resolveTheme(activeThemeId, customThemes) };
         });
       },
 
-      addThemeVariantPair(pair) {
-        set((s) => {
-          const existing = s.themeVariantPairs.findIndex(
-            (p) => p.sharedConfig.id === pair.sharedConfig.id
-          );
-          const themeVariantPairs = [...s.themeVariantPairs];
-          if (existing >= 0) {
-            themeVariantPairs[existing] = pair;
-          } else {
-            themeVariantPairs.push(pair);
-          }
-          return { themeVariantPairs };
-        });
-      },
-
-      removeThemeVariantPair(pairId) {
-        set((s) => {
-          const pair = s.themeVariantPairs.find((p) => p.sharedConfig.id === pairId);
-          const variantIds = pair ? [pair.light.id, pair.dark.id] : [];
-          const themeVariantPairs = s.themeVariantPairs.filter((p) => p.sharedConfig.id !== pairId);
-          const activeThemeId = variantIds.includes(s.activeThemeId)
-            ? darkTheme.id
-            : s.activeThemeId;
-          const theme = resolveTheme(activeThemeId, s.customThemes, themeVariantPairs);
-          return { themeVariantPairs, activeThemeId, theme };
-        });
+      allThemes() {
+        const pairThemes = get().themeVariantPairs.flatMap((p) => [p.light, p.dark]);
+        return [...builtInThemes, ...get().customThemes, ...pairThemes];
       },
 
       startPreview(config) {
+        const original = get();
+        const previewColors: ThemeColors = {
+          ...original.theme.colors,
+          ...(config.colors ?? {}),
+        };
+        const previewTheme = refreshDerived({
+          ...original.theme,
+          id: `${original.activeThemeId}-preview`,
+          name: `${original.theme.name} (Preview)`,
+          colors: previewColors,
+          logoUri: config.logoUri ?? original.theme.logoUri,
+          font: config.font ?? original.theme.font,
+        });
         set({
           preview: {
             isPreviewing: true,
+            originalThemeId: original.activeThemeId,
             previewConfig: config,
-            originalThemeId: get().activeThemeId,
           },
+          activeThemeId: previewTheme.id,
+          theme: previewTheme,
         });
       },
 
       updatePreview(config) {
-        set((s) => {
-          if (!s.preview.isPreviewing) return s;
-          return {
-            preview: {
-              ...s.preview,
-              previewConfig: { ...s.preview.previewConfig, ...config } as ThemeConfig,
-            },
-          };
-        });
+        const current = get().preview;
+        if (!current.isPreviewing) return;
+        const merged: ThemePreviewConfig = {
+          ...(current.previewConfig ?? {}),
+          colors: { ...(current.previewConfig?.colors ?? {}), ...(config.colors ?? {}) },
+          logoUri: config.logoUri ?? current.previewConfig?.logoUri,
+          font: config.font ?? current.previewConfig?.font,
+        };
+        set({ preview: { ...current, previewConfig: merged } });
       },
 
       applyPreview() {
         const { preview } = get();
         if (!preview.isPreviewing || !preview.previewConfig) return;
-
+        const base = get().theme.mode === 'dark' ? darkTheme : lightTheme;
+        const config = preview.previewConfig;
         const id = generateUniqueThemeId();
-        const theme = buildThemeFromConfig(preview.previewConfig, get().theme.mode, id, 'Preview');
+        const applied = createBrandTheme(
+          base,
+          {
+            primary: config.colors?.primary ?? base.colors.primary,
+            secondary: config.colors?.secondary ?? base.colors.secondary,
+            accent: config.colors?.accent ?? base.colors.accent,
+            logoUri: config.logoUri,
+            font: config.font,
+          },
+          id,
+          'Preview Theme'
+        );
         set((s) => ({
-          customThemes: [...s.customThemes, theme],
+          customThemes: [...s.customThemes.filter((t) => t.id !== id), applied],
           activeThemeId: id,
-          theme,
-          preview: { isPreviewing: false, previewConfig: null, originalThemeId: null },
+          theme: applied,
+          preview: initialPreview,
         }));
       },
 
       discardPreview() {
         const { preview } = get();
-        if (!preview.isPreviewing) return;
-        const originalId = preview.originalThemeId || darkTheme.id;
-        const theme = resolveTheme(originalId, get().customThemes, get().themeVariantPairs);
+        const originalThemeId = preview.originalThemeId ?? get().activeThemeId;
+        const customThemes = get().customThemes;
         set({
-          activeThemeId: originalId,
-          theme,
-          preview: { isPreviewing: false, previewConfig: null, originalThemeId: null },
+          preview: initialPreview,
+          activeThemeId: originalThemeId,
+          theme: resolveTheme(originalThemeId, customThemes),
         });
       },
 
-      exportTheme(theme) {
-        return {
-          version: '1.0.0',
-          exportedAt: new Date().toISOString(),
-          theme: {
-            [theme.mode === 'dark' ? 'dark' : 'light']: {
-              colors: { ...theme.colors },
-              fonts: theme.fonts,
-              logo: theme.logo,
-              metadata: theme.metadata,
-            },
-            shared: {
-              id: theme.id,
-              name: theme.name,
-              fonts: theme.fonts,
-              logo: theme.logo,
-              metadata: theme.metadata,
-              createdAt: theme.createdAt,
-              updatedAt: theme.updatedAt,
-            },
-          },
-        };
-      },
-
-      importTheme(data) {
-        const { shared } = data.theme;
-        const modeConfig = data.theme.light || data.theme.dark;
-        if (!modeConfig) return;
-
-        const mode: ThemeMode = data.theme.dark ? 'dark' : 'light';
-        const id = shared.id || `imported-${Date.now()}`;
-        const theme = buildThemeFromConfig(modeConfig, mode, id, shared.name || 'Imported Theme');
-        const accessible = getAccessibilityRating(theme);
-        const themeWithA11y = { ...theme, accessibility: accessible };
-
+      addThemeVariantPair(pair) {
         set((s) => ({
-          customThemes: [...s.customThemes.filter((t) => t.id !== id), themeWithA11y],
-          activeThemeId: id,
-          theme: themeWithA11y,
+          themeVariantPairs: [
+            ...s.themeVariantPairs.filter((p) => p.sharedConfig.id !== pair.sharedConfig.id),
+            pair,
+          ],
         }));
       },
 
-      syncToApi: async () => {
-        set({ isSyncing: true });
-        try {
-          const { customThemes, themeVariantPairs } = get();
-          const allCustom = [...customThemes];
-          await themeService.syncThemesToRemote(allCustom);
-          for (const pair of themeVariantPairs) {
-            await themeService.saveThemeVariantPair(pair);
-          }
-          set({ lastSyncedAt: new Date().toISOString(), isSyncing: false });
-        } catch {
-          set({ isSyncing: false });
-        }
+      removeThemeVariantPair(sharedId) {
+        set((s) => {
+          const pair = s.themeVariantPairs.find((p) => p.sharedConfig.id === sharedId);
+          if (!pair) return {};
+          const themeVariantPairs = s.themeVariantPairs.filter(
+            (p) => p.sharedConfig.id !== sharedId
+          );
+          const pairIds = [pair.light.id, pair.dark.id];
+          const activeThemeId = pairIds.includes(s.activeThemeId) ? darkTheme.id : s.activeThemeId;
+          return {
+            themeVariantPairs,
+            activeThemeId,
+            theme: resolveTheme(activeThemeId, s.customThemes),
+          };
+        });
       },
 
-      syncFromApi: async () => {
-        set({ isSyncing: true });
-        try {
-          const result = await themeService.fetchThemes();
-          if (result.success && result.data) {
-            const customThemes: Theme[] = [];
-            for (const record of result.data) {
-              const theme = buildThemeFromConfig(record.config, 'dark', record.id, record.name);
-              const accessible = getAccessibilityRating(theme);
-              customThemes.push({ ...theme, accessibility: accessible });
+      getVariantPair(sharedId) {
+        return get().themeVariantPairs.find((p) => p.sharedConfig.id === sharedId);
+      },
+
+      exportTheme: ((arg) => {
+        if (typeof arg === 'string') {
+          const theme = resolveTheme(arg, get().customThemes);
+          if (!theme) return null;
+          const { cssVariables: _css, ...rest } = theme;
+          const payload: ThemeExport = { version: 1, theme: rest };
+          return JSON.stringify(payload, null, 2);
+        }
+        return exportDataForTheme(arg);
+      }) as {
+        (id: string): string | null;
+        (theme: Theme): ThemeExportData;
+      },
+
+      importTheme(arg) {
+        if (typeof arg === 'string') {
+          try {
+            const parsed: unknown = JSON.parse(arg);
+            if (
+              typeof parsed !== 'object' ||
+              parsed === null ||
+              (parsed as ThemeExport).version !== 1 ||
+              typeof (parsed as ThemeExport).theme !== 'object'
+            ) {
+              return null;
             }
-            const activeThemeId = get().activeThemeId;
-            const theme = resolveTheme(activeThemeId, customThemes, get().themeVariantPairs);
-            set({ customThemes, theme, lastSyncedAt: new Date().toISOString(), isSyncing: false });
-          } else {
-            set({ isSyncing: false });
+            const imported = refreshDerived((parsed as ThemeExport).theme as Theme);
+            set((s) => ({
+              customThemes: [...s.customThemes.filter((t) => t.id !== imported.id), imported],
+            }));
+            return imported.id;
+          } catch {
+            return null;
           }
-        } catch {
-          set({ isSyncing: false });
         }
-      },
-
-      allThemes() {
-        return fullThemeList(get().customThemes, get().themeVariantPairs);
-      },
-
-      getThemeById(id) {
-        return fullThemeList(get().customThemes, get().themeVariantPairs).find((t) => t.id === id);
-      },
-
-      getVariantPair(pairId) {
-        return get().themeVariantPairs.find((p) => p.sharedConfig.id === pairId);
+        const imported = themeFromExportData(arg);
+        set((s) => ({
+          customThemes: [...s.customThemes.filter((t) => t.id !== imported.id), imported],
+          activeThemeId: imported.id,
+          theme: imported,
+        }));
+        return imported.id;
       },
     }),
     {
       name: 'subtrackr-theme',
-      storage: createJSONStorage(() => asyncStorageAdapter),
+      storage: createJSONStorage(() => AsyncStorage),
+      // Do not persist derived fields — regenerated on rehydration.
       partialize: (s) => ({
         activeThemeId: s.activeThemeId,
-        customThemes: s.customThemes,
-        themeVariantPairs: s.themeVariantPairs,
-        lastSyncedAt: s.lastSyncedAt,
+        customThemes: s.customThemes.map(({ cssVariables: _css, ...t }) => t),
+        themeVariantPairs: s.themeVariantPairs.map((p) => ({
+          ...p,
+          light: (() => {
+            const { cssVariables: _l, ...light } = p.light;
+            return light;
+          })(),
+          dark: (() => {
+            const { cssVariables: _d, ...dark } = p.dark;
+            return dark;
+          })(),
+        })),
       }),
       onRehydrateStorage: () => (state) => {
         if (state) {
-          state.theme = resolveTheme(
-            state.activeThemeId,
-            state.customThemes,
-            state.themeVariantPairs
-          );
+          state.customThemes = state.customThemes.map((t) => refreshDerived(t));
+          state.themeVariantPairs = state.themeVariantPairs.map((p) => ({
+            ...p,
+            light: refreshDerived(p.light),
+            dark: refreshDerived(p.dark),
+          }));
+          state.theme = resolveTheme(state.activeThemeId, state.customThemes);
         }
       },
     }

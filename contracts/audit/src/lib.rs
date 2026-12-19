@@ -1,4 +1,10 @@
 #![no_std]
+
+// TODO: migrate `env.events().publish(..)` to the `#[contractevent]` macro.
+// soroban-sdk 28 deprecated the imperative form; it is still functional and
+// still emits identical events, so the deprecation is allowed crate-wide
+// until the event payloads are reworked. CI lints with `-D warnings`.
+#![allow(deprecated)]
 use soroban_sdk::{contract, contractimpl, contracttype, symbol_short, Env, String, Vec};
 
 #[contracttype]
@@ -57,7 +63,7 @@ impl AuditContract {
         env.storage().instance().set(&AuditDataKey::Anchor(count), &entry);
 
         env.events().publish(
-            symbol_short!("anchor"),
+            (symbol_short!("anchor"),),
             (entry.anchor_nonce, entry.chain_head_hash.clone()),
         );
 

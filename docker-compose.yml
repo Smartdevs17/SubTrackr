@@ -1,194 +1,246 @@
-version: '3.8'
-
-# Common limits: 8 services * 0.5 CPU = 4 CPUs | 8 services * 1G = 8GB RAM
-x-resources: &default-resources
-  deploy:
-    resources:
-      limits:
-        cpus: '0.5'
-        memory: 1G
+# docker-compose.yml
+#
+# Issue #1175 — Implement local development environment with Docker
+# Issue #2109 — Add docker-compose profiles for 'core', 'full', and 'minimal' stacks
+#
+# Full local development stack for SubTrackr.
+# All service ports are driven by COMPOSE_PORT_* variables defined in .env.example.
+# Copy .env.example to .env and run ./scripts/setup.sh to get started.
+#
+# Profiles (select one or more with --profile):
+#   minimal  — postgres, redis, backend (smallest working API stack)
+#   core     — minimal + workers, webhook-dispatcher (usual backend services)
+#   full     — core + stellar-standalone, mobile, feature-pipeline, ml-service
+#   tools    — one-shot helpers (seed)
+#
+#   docker compose --profile minimal up -d
+#   docker compose --profile core up -d
+#   docker compose --profile full up -d
+#
+# Services:
+#   postgres           — PostgreSQL 16 database                       [minimal, core, full]
+#   redis              — Redis 7 (shared: app queues + ML feature store) [minimal, core, full]
+#   backend            — Express API server  (port COMPOSE_PORT_BACKEND  = 3000) [minimal, core, full]
+#   workers            — BullMQ billing/queue workers (same image, different CMD) [core, full]
+#   webhook-dispatcher — Webhook delivery worker    (same image, different CMD) [core, full]
+#   stellar-standalone — Local Soroban/Stellar node  (port COMPOSE_PORT_SOROBAN = 8000) [full]
+#   mobile             — Expo dev server             (port COMPOSE_PORT_EXPO   = 8081) [full]
+#   feature-pipeline   — ML feature ingestion pipeline (port 8010) [full]
+#   ml-service         — Python anomaly detection service (port COMPOSE_PORT_ML = 8001) [full]
+#   seed               — One-shot DB seeder (run with: docker compose run --rm seed) [tools]
 
 services:
+
+  # ── Database ───────────────────────────────────────────────────────────────
   postgres:
-    image: postgres:15-alpine
+    image: postgres:16-alpine
+    profiles: ["minimal", "core", "full"]
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: ${DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASS:-postgres}
-      POSTGRES_DB: ${DB_NAME:-subtrackr}
+      POSTGRES_DB:       ${DB_NAME:-subtrackr}
+      POSTGRES_USER:     ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
     ports:
       - "${COMPOSE_PORT_POSTGRES:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-subtrackr}"]
-      interval: 5s
+      interval: 10s
       timeout: 5s
       retries: 5
-    <<: *default-resources
+      start_period: 10s
 
-  # Issue #600: PgBouncer transaction-pooling proxy for serverless connection
-  # multiplexing. App / serverless handlers -> pgbouncer :6432 -> postgres :5432.
-  # Credentials are interpolated from .env (see .env.example) — never hardcoded.
-  pgbouncer:
-    image: edoburu/pgbouncer:1.23.1
-    depends_on:
-      postgres:
-        condition: service_healthy
-    environment:
-      DB_HOST: postgres
-      DB_PORT: "5432"
-      DB_USER: ${DB_USER:-postgres}
-      DB_PASSWORD: ${DB_PASS:-postgres}
-      DB_NAME: ${DB_NAME:-subtrackr}
-      # Transaction pooling: small server pool fans out to many clients.
-      POOL_MODE: transaction
-      AUTH_TYPE: scram-sha-256
-      MAX_CLIENT_CONN: "500"
-      DEFAULT_POOL_SIZE: "50"
-      MIN_POOL_SIZE: "5"
-      RESERVE_POOL_SIZE: "10"
-      # Prepared-statement support in transaction mode (PgBouncer >= 1.21).
-      MAX_PREPARED_STATEMENTS: "256"
-      # Force-close server connections abandoned past the leak threshold (30s).
-      SERVER_IDLE_TIMEOUT: "30"
-      QUERY_TIMEOUT: "30"
-    ports:
-      - "${COMPOSE_PORT_PGBOUNCER:-6432}:6432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U ${DB_USER:-postgres}"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    <<: *default-resources
-
+  # ── Cache / Message broker ─────────────────────────────────────────────────
   redis:
     image: redis:7-alpine
+    profiles: ["minimal", "core", "full"]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "${COMPOSE_PORT_REDIS:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-    <<: *default-resources
-
-  soroban-standalone:
-    image: stellar/quickstart:testing
-    command: --standalone --enable-soroban-rpc
-    ports:
-      - "${COMPOSE_PORT_SOROBAN:-8000}:8000"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
       interval: 10s
-      timeout: 5s
+      timeout: 3s
       retries: 5
-    <<: *default-resources
+      start_period: 5s
 
+  # ── Backend API ────────────────────────────────────────────────────────────
   backend:
+    profiles: ["minimal", "core", "full"]
     build:
       context: .
       dockerfile: docker/backend.Dockerfile
+    restart: unless-stopped
+    command: ["npx", "tsx", "backend/server/start.ts"]
+    environment:
+      NODE_ENV:       development
+      PORT:           "3000"
+      DB_HOST:        postgres
+      DB_PORT:        "5432"
+      DB_NAME:        ${DB_NAME:-subtrackr}
+      DB_USER:        ${DB_USER:-postgres}
+      DB_PASSWORD:    ${DB_PASSWORD:-postgres}
+      REDIS_HOST:     redis
+      REDIS_PORT:     "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB:       ${REDIS_DB:-0}
+      SOROBAN_RPC_URL: http://stellar-standalone:8000
     ports:
       - "${COMPOSE_PORT_BACKEND:-3000}:3000"
-    environment:
-      - NODE_ENV=development
-      - DB_HOST=postgres
-      - DB_PORT=5432
-      - DB_USER=${DB_USER:-postgres}
-      - DB_PASS=${DB_PASS:-postgres}
-      - DB_NAME=${DB_NAME:-subtrackr}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
-      - SOROBAN_RPC_URL=${SOROBAN_RPC_URL:-http://soroban-standalone:8000/rpc}
-    command: ["npx", "--yes", "ts-node-dev", "--respawn", "--transpile-only", "backend/server/start.ts"]
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    <<: *default-resources
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:3000/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
+  # ── BullMQ Workers ─────────────────────────────────────────────────────────
   workers:
+    profiles: ["core", "full"]
     build:
       context: .
       dockerfile: docker/backend.Dockerfile
+    restart: unless-stopped
+    command: ["npx", "tsx", "backend/workers/start.ts"]
     environment:
-      - NODE_ENV=development
-      - DB_HOST=postgres
-      - DB_USER=${DB_USER:-postgres}
-      - DB_PASS=${DB_PASS:-postgres}
-      - DB_NAME=${DB_NAME:-subtrackr}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
-    command: ["npx", "--yes", "ts-node-dev", "--respawn", "--transpile-only", "backend/billing/jobs/billingJobQueue.ts"]
+      NODE_ENV:       development
+      DB_HOST:        postgres
+      DB_PORT:        "5432"
+      DB_NAME:        ${DB_NAME:-subtrackr}
+      DB_USER:        ${DB_USER:-postgres}
+      DB_PASSWORD:    ${DB_PASSWORD:-postgres}
+      REDIS_HOST:     redis
+      REDIS_PORT:     "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB:       ${REDIS_DB:-0}
+      WEBHOOK_QUEUE_NAME:         ${WEBHOOK_QUEUE_NAME:-subtrackr:webhooks}
+      WEBHOOK_WORKER_CONCURRENCY: ${WEBHOOK_WORKER_CONCURRENCY:-5}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    <<: *default-resources
 
+  # ── Webhook Dispatcher ─────────────────────────────────────────────────────
   webhook-dispatcher:
+    profiles: ["core", "full"]
     build:
       context: .
       dockerfile: docker/backend.Dockerfile
+    restart: unless-stopped
+    command: ["npx", "tsx", "backend/webhook/dispatcher.ts"]
     environment:
-      - NODE_ENV=development
-      - DB_HOST=postgres
-      - DB_USER=${DB_USER:-postgres}
-      - DB_PASS=${DB_PASS:-postgres}
-      - DB_NAME=${DB_NAME:-subtrackr}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
-    command: ["npx", "--yes", "ts-node-dev", "--respawn", "--transpile-only", "backend/webhook/jobs/webhookDeliveryJob.ts"]
+      NODE_ENV:       development
+      DB_HOST:        postgres
+      DB_PORT:        "5432"
+      DB_NAME:        ${DB_NAME:-subtrackr}
+      DB_USER:        ${DB_USER:-postgres}
+      DB_PASSWORD:    ${DB_PASSWORD:-postgres}
+      REDIS_HOST:     redis
+      REDIS_PORT:     "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB:       ${REDIS_DB:-0}
+      WEBHOOK_QUEUE_NAME:         ${WEBHOOK_QUEUE_NAME:-subtrackr:webhooks}
+      WEBHOOK_WORKER_CONCURRENCY: ${WEBHOOK_WORKER_CONCURRENCY:-5}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    <<: *default-resources
 
-  ml-service:
+  # ── Stellar / Soroban Standalone Node ──────────────────────────────────────
+  stellar-standalone:
+    profiles: ["full"]
     build:
-      context: .
-      dockerfile: docker/ml.Dockerfile
+      context: ./docker
+      dockerfile: stellar-standalone.Dockerfile
+    restart: unless-stopped
     ports:
-      - "${COMPOSE_PORT_ML:-8001}:8000"
-    environment:
-      - DB_HOST=postgres
-    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-    <<: *default-resources
+      - "${COMPOSE_PORT_SOROBAN:-8000}:8000"
+      - "11626:11626"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
 
+  # ── Expo Mobile Dev Server ─────────────────────────────────────────────────
   mobile:
+    profiles: ["full"]
     build:
       context: .
       dockerfile: docker/backend.Dockerfile
+    restart: unless-stopped
+    command: ["npx", "expo", "start", "--dev-client", "--host", "tunnel"]
+    environment:
+      NODE_ENV: development
+      EXPO_DEVTOOLS_LISTEN_ADDRESS: "0.0.0.0"
     ports:
       - "${COMPOSE_PORT_EXPO:-8081}:8081"
-    environment:
-      - NODE_ENV=development
-      - EXPO_DEVTOOLS_LISTEN_ADDRESS=0.0.0.0
-      - REACT_NATIVE_PACKAGER_HOSTNAME=${HOST_IP:-127.0.0.1}
-    command: ["npx", "expo", "start"]
-    profiles:
-      - mobile
-    <<: *default-resources
+      - "19000:19000"
+      - "19001:19001"
+    depends_on:
+      - backend
 
-  seed:
-    image: postgres:15-alpine
+  # ── ML Feature Pipeline ────────────────────────────────────────────────────
+  feature-pipeline:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: services/feature-pipeline/Dockerfile
+    restart: unless-stopped
     environment:
-      - PGHOST=postgres
-      - PGUSER=${DB_USER:-postgres}
-      - PGPASSWORD=${DB_PASS:-postgres}
-      - PGDATABASE=${DB_NAME:-subtrackr}
-    volumes:
-      - ./docker/seed:/seed
+      FEATURE_STORE_URL: redis://redis:6379/1
+      FEATURE_TTL_SECONDS: "7200"
+    ports:
+      - "8010:8010"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # ── ML Anomaly Detection Service ───────────────────────────────────────────
+  ml-service:
+    profiles: ["full"]
+    build:
+      context: .
+      dockerfile: ml-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      FEATURE_STORE_URL:    redis://redis:6379/1
+      FEATURE_PIPELINE_PATH: /app/services/feature-pipeline
+    ports:
+      - "${COMPOSE_PORT_ML:-8001}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # ── DB Seeder (one-shot) ───────────────────────────────────────────────────
+  seed:
+    build:
+      context: .
+      dockerfile: docker/seed.Dockerfile
+    environment:
+      DB_HOST:     postgres
+      DB_PORT:     "5432"
+      DB_NAME:     ${DB_NAME:-subtrackr}
+      DB_USER:     ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
     depends_on:
       postgres:
         condition: service_healthy
-    command: ["psql", "-f", "/seed/seed.sql"]
+    # This service is meant to be run once with:
+    #   docker compose run --rm seed
     profiles:
       - tools
 

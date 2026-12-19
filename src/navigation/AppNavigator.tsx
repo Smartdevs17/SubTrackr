@@ -1,19 +1,12 @@
-import React, { useCallback } from 'react';
+﻿import React from 'react';
 import { Text } from 'react-native';
-import {
-  NavigationContainer,
-  LinkingOptions,
-  getStateFromPath,
-  NavigationState,
-  Route,
-} from '@react-navigation/native';
-import { performanceMonitor } from '../services/performanceMonitor';
+import { NavigationContainer } from '@react-navigation/native';
 import { navigationRef } from './navigationRef';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useTranslation } from 'react-i18next';
-import { lazyScreen, prefetchModule } from '../utils/lazyLoading';
-import { RootStackParamList, TabParamList } from './types';
+import { prefetchModule, lazyStack } from '../utils/lazyLoading';
+import { RootNavigatorParamList, TabParamList } from './types';
 import { useTheme } from '../theme';
 import { darkNavigationTheme, lightNavigationTheme } from '../theme/navigationTheme';
 
@@ -72,63 +65,28 @@ const SegmentDetailScreen = lazyScreen(() =>
 );
 const GamificationScreen = lazyScreen(() =>
   import('../screens/GamificationScreen').then((m) => ({ default: m.GamificationScreen }))
-);
-const RevenueReportScreen = lazyScreen(() => import('../screens/RevenueReportScreen'));
-const UsageDashboardScreen = lazyScreen(() => import('../screens/UsageDashboard'));
-const MerchantOnboardingScreen = lazyScreen(() => import('../screens/MerchantOnboardingScreen'));
-const AffiliateDashboardScreen = lazyScreen(() => import('../screens/AffiliateDashboardScreen'));
-const LoyaltyDashboardScreen = lazyScreen(() => import('../screens/LoyaltyDashboardScreen'));
-const CampaignManagementScreen = lazyScreen(() => import('../screens/CampaignManagementScreen'));
-const PromotionManagementScreen = lazyScreen(() => import('../screens/PromotionManagementScreen'));
-const DeveloperPortalScreen = lazyScreen(() => import('../screens/DeveloperPortalScreen'));
-const SandboxDashboardScreen = lazyScreen(() => import('../screens/SandboxDashboardScreen'));
-const ApiKeyManagementScreen = lazyScreen(() => import('../screens/ApiKeyManagementScreen'));
-const DocumentationPortalScreen = lazyScreen(() => import('../screens/DocumentationPortalScreen'));
-const IntegrationGuidesScreen = lazyScreen(() => import('../screens/IntegrationGuidesScreen'));
-const PerformanceDashboardScreen = lazyScreen(
-  () => import('../screens/PerformanceDashboardScreen')
-);
-const EditSubscriptionScreen = lazyScreen(() => import('../screens/EditSubscriptionScreen'));
-const ChangePlanScreen = lazyScreen(() => import('../screens/ChangePlanScreen'));
-const BillingSettingsScreen = lazyScreen(() => import('../screens/BillingSettingsScreen'));
-const CustomerHealthScreen = lazyScreen(() => import('../screens/CustomerHealthScreen'));
-const BillingAlignmentScreen = lazyScreen(() => import('../screens/BillingAlignmentScreen'));
-const PaymentMethodsScreen = lazyScreen(() =>
-  import('../../app/screens/PaymentMethodsScreen').then((m) => ({
-    default: m.PaymentMethodsScreen,
-  }))
-);
-const AnalyticsDashboard = lazyScreen(() => import('../../app/screens/AnalyticsDashboard'));
-const TrialDetailsScreen = lazyScreen(() => import('../screens/TrialDetailsScreen'));
+import { NavigationErrorBoundary } from './NavigationErrorBoundary';
+import { linkingConfig } from './linking';
 
-// Issue #547: GDPR
-const PrivacyCenterScreen = lazyScreen(() => import('../screens/PrivacyCenterScreen'));
-const ChurnPredictionScreen = lazyScreen(() => import('../../app/screens/ChurnPredictionScreen'));
+// HomeTab / SubscriptionStack is the landing tab — load it eagerly so the first
+// frame renders without a Suspense boundary flash.
+import { SubscriptionStack } from './modules';
 
-const InvoiceCustomizationScreen = lazyScreen(() =>
-  import('../../app/screens/InvoiceCustomizationScreen').then((m) => ({
-    default: m.InvoiceCustomizationScreen,
-  }))
+// All other stacks are loaded on-demand the first time the user navigates to
+// their tab (or prefetched after the first frame via prefetchModule below).
+// This keeps analytics, wallet, and settings JS out of the initial bundle.
+const AnalyticsStack = lazyStack(
+  () => import('./modules/AnalyticsStack').then((m) => ({ default: m.AnalyticsStack })),
+  { displayName: 'LazyStack(Analytics)' }
 );
-const InvoiceMarketplaceScreen = lazyScreen(() =>
-  import('../../app/screens/InvoiceMarketplaceScreen').then((m) => ({
-    default: m.InvoiceMarketplaceScreen,
-  }))
+const WalletStack = lazyStack(
+  () => import('./modules/WalletStack').then((m) => ({ default: m.WalletStack })),
+  { displayName: 'LazyStack(Wallet)' }
 );
-const InvoiceAnalyticsScreen = lazyScreen(() =>
-  import('../../app/screens/InvoiceAnalyticsScreen').then((m) => ({
-    default: m.InvoiceAnalyticsScreen,
-  }))
+const SettingsStack = lazyStack(
+  () => import('./modules/SettingsStack').then((m) => ({ default: m.SettingsStack })),
+  { displayName: 'LazyStack(Settings)' }
 );
-const DataExportScreen = lazyScreen(() => import('../screens/DataExportScreen'));
-// Issue #548: Push notifications
-const NotificationPreferencesScreen = lazyScreen(
-  () => import('../screens/NotificationPreferencesScreen')
-);
-// Issue #549: Email templates
-const EmailTemplateEditorScreen = lazyScreen(() => import('../screens/EmailTemplateEditorScreen'));
-// Issue #550: Advanced dunning
-const DunningDashboardScreen = lazyScreen(() => import('../screens/DunningDashboardScreen'));
 
 const Tab = createBottomTabNavigator<TabParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -666,9 +624,24 @@ const SettingsStack = () => (
       component={DunningDashboardScreen}
       options={{ title: 'Dunning Dashboard', headerShown: true }}
     />
+const Stack = createNativeStackNavigator<RootNavigatorParamList>();
+
+/**
+ * Root Stack Navigator encapsulating tab navigation and global modal screens.
+ */
+const RootNavigator = () => (
+  <Stack.Navigator screenOptions={{ headerShown: false }}>
+    <Stack.Screen name="MainTabs" component={TabNavigator} />
+    <Stack.Screen name="SubscriptionStack" component={SubscriptionStack} />
+    <Stack.Screen name="AnalyticsStack" component={AnalyticsStack} />
+    <Stack.Screen name="WalletStack" component={WalletStack} />
+    <Stack.Screen name="SettingsStack" component={SettingsStack} />
   </Stack.Navigator>
 );
 
+/**
+ * Modular Bottom Tab Navigator organizing main entry points.
+ */
 const TabNavigator = () => {
   const { t } = useTranslation();
   const { colors } = useTheme();
@@ -687,51 +660,31 @@ const TabNavigator = () => {
       }}>
       <Tab.Screen
         name="HomeTab"
-        component={HomeStack}
+        component={SubscriptionStack}
         options={{
           tabBarLabel: t('navigation.home'),
           tabBarIcon: ({ color, size }) => (
-            <Text style={{ color, fontSize: size, fontWeight: 'bold' }}>🏠</Text>
-          ),
-        }}
-      />
-      <Tab.Screen
-        name="AddTab"
-        component={AddSubscriptionScreen}
-        options={{
-          tabBarLabel: t('navigation.add'),
-          tabBarIcon: ({ color, size }) => (
-            <Text style={{ color, fontSize: size, fontWeight: 'bold' }}>➕</Text>
+            <Text style={{ color, fontSize: size, fontWeight: 'bold' }}>ðŸ </Text>
           ),
         }}
       />
       <Tab.Screen
         name="WalletTab"
-        component={WalletConnectScreen}
+        component={WalletStack}
         options={{
           tabBarLabel: t('navigation.wallet'),
           tabBarIcon: ({ color, size }) => (
-            <Text style={{ color, fontSize: size, fontWeight: 'bold' }}>🔗</Text>
+            <Text style={{ color, fontSize: size, fontWeight: 'bold' }}>ðŸ”—</Text>
           ),
         }}
       />
       <Tab.Screen
         name="AnalyticsTab"
-        component={AnalyticsScreen}
+        component={AnalyticsStack}
         options={{
           tabBarLabel: t('navigation.analytics'),
           tabBarIcon: ({ color, size }) => (
-            <Text style={{ color, fontSize: size, fontWeight: 'bold' }}>📊</Text>
-          ),
-        }}
-      />
-      <Tab.Screen
-        name="RevenueTab"
-        component={RevenueReportScreen}
-        options={{
-          tabBarLabel: t('navigation.revenue'),
-          tabBarIcon: ({ color, size }) => (
-            <Text style={{ color, fontSize: size, fontWeight: 'bold' }}>💰</Text>
+            <Text style={{ color, fontSize: size, fontWeight: 'bold' }}>ðŸ“Š</Text>
           ),
         }}
       />
@@ -741,7 +694,7 @@ const TabNavigator = () => {
         options={{
           tabBarLabel: t('navigation.settings'),
           tabBarIcon: ({ color, size }) => (
-            <Text style={{ color, fontSize: size, fontWeight: 'bold' }}>⚙️</Text>
+            <Text style={{ color, fontSize: size, fontWeight: 'bold' }}>âš™ï¸</Text>
           ),
         }}
       />
@@ -757,42 +710,18 @@ export const AppNavigator = () => {
     prefetchModule('SubscriptionDetail', () => import('../screens/SubscriptionDetailScreen'));
   }, []);
 
-  const user = useUserStore((state) => state.user);
-  const subscriptionTier = useUserStore((state) => state.subscriptionTier);
   const { isDark } = useTheme();
 
-  const handleStateChange = useCallback(
-    (state?: NavigationState) => {
-      if (!state) return;
-      const activeRoute = getActiveRoute(
-        state.routes[state.index ?? 0] as Route<string, object | undefined>
-      );
-
-      // Track route transition for performance monitoring
-      if (activeRoute?.name) {
-        performanceMonitor.trackRouteTransition(activeRoute.name);
-      }
-
-      const isAuthenticated = Boolean(user);
-      if (!isRouteAllowed(activeRoute, isAuthenticated, subscriptionTier)) {
-        console.warn(
-          `Blocked navigation to ${activeRoute?.name}. Falling back to HomeTab due to auth/feature gating.`
-        );
-        if (navigationRef.isReady()) {
-          navigationRef.reset({ index: 0, routes: [{ name: 'HomeTab' }] });
-        }
-      }
-    },
-    [subscriptionTier, user]
-  );
-
   return (
-    <NavigationContainer
-      ref={navigationRef}
-      linking={linking}
-      onStateChange={handleStateChange}
-      theme={isDark ? darkNavigationTheme : lightNavigationTheme}>
-      <TabNavigator />
-    </NavigationContainer>
+    <NavigationErrorBoundary>
+      <NavigationContainer linking={linkingConfig}
+        ref={navigationRef}
+        theme={isDark ? darkNavigationTheme : lightNavigationTheme}>
+        <RootNavigator />
+      </NavigationContainer>
+    </NavigationErrorBoundary>
   );
 };
+
+export default AppNavigator;
+

@@ -9,6 +9,7 @@
  */
 
 import { create } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 import { realtimeService, RealtimeMetrics } from '../services/realtimeService';
 import type { EventFilter, SubscriptionEvent } from '../../backend/services/notification/websocket';
 import type { EventHandler } from '../services/realtimeService';
@@ -99,20 +100,20 @@ export const useWebSocketStore = create<WebSocketState>((set, get) => ({
 
 // ── Typed hook aliases ────────────────────────────────────────────────────────
 
-export const useWebSocketState = () =>
-  useWebSocketStore((s) => s.state);
+export const useWebSocketState = () => useWebSocketStore((s) => s.state);
 
-export const useWebSocketMetrics = () =>
-  useWebSocketStore((s) => s.metrics);
+export const useWebSocketMetrics = () => useWebSocketStore((s) => s.metrics);
 
 export const useWebSocketActions = () =>
-  useWebSocketStore((s) => ({
-    connect: s.connect,
-    disconnect: s.disconnect,
-    subscribe: s.subscribe,
-    refreshMetrics: s.refreshMetrics,
-    setAutoReconnect: s.setAutoReconnect,
-  }));
+  useWebSocketStore(
+    useShallow((s) => ({
+      connect: s.connect,
+      disconnect: s.disconnect,
+      subscribe: s.subscribe,
+      refreshMetrics: s.refreshMetrics,
+      setAutoReconnect: s.setAutoReconnect,
+    }))
+  );
 
 // ── Subscription event helper ─────────────────────────────────────────────────
 
@@ -120,10 +121,7 @@ export const useWebSocketActions = () =>
  * Subscribe to all subscription events for a given user.
  * Returns the unsubscribe function — call it in a useEffect cleanup.
  */
-export function subscribeToUserEvents(
-  userId: string,
-  handler: EventHandler
-): () => void {
+export function subscribeToUserEvents(userId: string, handler: EventHandler): () => void {
   return realtimeService.subscribe(handler, { userId });
 }
 

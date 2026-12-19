@@ -1,4 +1,4 @@
-# SLA Monitoring & Breach Detection
+﻿# SLA Monitoring & Breach Detection
 
 ## Overview
 
@@ -8,34 +8,34 @@ The SLA monitoring system provides subscription-tier-based SLA definitions, real
 
 ```
 SlaMonitoringService
-├── Tier Management
-│   ├── setTierDefinition()    - Define SLA tiers
-│   ├── getTierDefinition()    - Get tier config
-│   ├── assignMerchantToTier() - Assign merchant to tier
-│   └── getSlaConfigForTier()  - Get SLA config for tier
-│
-├── Credit Rules
-│   ├── addCreditRule()        - Add credit calculation rule
-│   ├── removeCreditRule()     - Remove credit rule
-│   ├── listCreditRules()      - List all rules
-│   └── calculateCreditAmount() - Calculate breach credit
-│
-├── Response Time Tracking
-│   ├── recordResponseTime()   - Record response time
-│   ├── getAverageResponseTime() - Get avg response time
-│   └── isResponseTimeBreached() - Check response time SLA
-│
-├── Real-time Tracking
-│   └── trackAvailability()    - Record availability event
-│
-├── Breach Detection
-│   └── detectBreaches()       - Detect and create breaches
-│
-├── Analytics
-│   └── getAnalytics()         - Get SLA analytics
-│
-└── Reporting
-    └── generateSlaReport()    - Generate dashboard report
+â”œâ”€â”€ Tier Management
+â”‚   â”œâ”€â”€ setTierDefinition()    - Define SLA tiers
+â”‚   â”œâ”€â”€ getTierDefinition()    - Get tier config
+â”‚   â”œâ”€â”€ assignMerchantToTier() - Assign merchant to tier
+â”‚   â””â”€â”€ getSlaConfigForTier()  - Get SLA config for tier
+â”‚
+â”œâ”€â”€ Credit Rules
+â”‚   â”œâ”€â”€ addCreditRule()        - Add credit calculation rule
+â”‚   â”œâ”€â”€ removeCreditRule()     - Remove credit rule
+â”‚   â”œâ”€â”€ listCreditRules()      - List all rules
+â”‚   â””â”€â”€ calculateCreditAmount() - Calculate breach credit
+â”‚
+â”œâ”€â”€ Response Time Tracking
+â”‚   â”œâ”€â”€ recordResponseTime()   - Record response time
+â”‚   â”œâ”€â”€ getAverageResponseTime() - Get avg response time
+â”‚   â””â”€â”€ isResponseTimeBreached() - Check response time SLA
+â”‚
+â”œâ”€â”€ Real-time Tracking
+â”‚   â””â”€â”€ trackAvailability()    - Record availability event
+â”‚
+â”œâ”€â”€ Breach Detection
+â”‚   â””â”€â”€ detectBreaches()       - Detect and create breaches
+â”‚
+â”œâ”€â”€ Analytics
+â”‚   â””â”€â”€ getAnalytics()         - Get SLA analytics
+â”‚
+â””â”€â”€ Reporting
+    â””â”€â”€ generateSlaReport()    - Generate dashboard report
 ```
 
 ## SLA Tier Definitions
@@ -111,3 +111,4 @@ SlaMonitoringService
 | `getAnalytics()` | Get SLA analytics |
 | `generateSlaReport()` | Generate dashboard report |
 | `getMonitoringEvents()` | Get monitoring events |
+

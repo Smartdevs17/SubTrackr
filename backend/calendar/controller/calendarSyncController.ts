@@ -1,4 +1,8 @@
-import { CalendarSyncService, type RemoteChange } from '../domain/CalendarSyncService';
+import {
+  CalendarExportTooLargeError,
+  CalendarSyncService,
+  type RemoteChange,
+} from '../domain/CalendarSyncService';
 import type {
   CalendarConnection,
   CalendarEvent,
@@ -116,6 +120,24 @@ export function createCalendarSyncController(deps: {
       }
     },
 
+    createUpcomingBillingEvents(body: {
+      userId: string;
+      subscriptionId: string;
+      billingAt: string;
+      amount: number;
+      currency: string;
+      title?: string;
+    }): ControllerResult<CalendarEvent[]> {
+      try {
+        if (!body.userId || !body.subscriptionId || !body.billingAt || !body.currency) {
+          return { success: false, error: 'Missing required fields', status: 400 };
+        }
+        return { success: true, data: syncService.createUpcomingBillingEvents(body) };
+      } catch (err) {
+        return { success: false, error: (err as Error).message, status: 400 };
+      }
+    },
+
     listEvents(connectionId: string): ControllerResult<CalendarEvent[]> {
       try {
         const events = syncService.listEvents(connectionId);
@@ -194,6 +216,9 @@ export function createCalendarSyncController(deps: {
         const ics = syncService.generateICS(connectionId);
         return { success: true, data: { ics } };
       } catch (err) {
+        if (err instanceof CalendarExportTooLargeError) {
+          return { success: false, error: err.message, status: 413 };
+        }
         return { success: false, error: (err as Error).message, status: 400 };
       }
     },

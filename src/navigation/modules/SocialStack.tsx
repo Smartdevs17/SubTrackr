@@ -1,9 +1,9 @@
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { lazyScreen } from '../../utils/lazyLoading';
-import { RootStackParamList } from '../types';
+import { SocialStackParamList } from '../types';
 
-const Stack = createNativeStackNavigator<RootStackParamList>();
+const Stack = createNativeStackNavigator<SocialStackParamList>();
 
 const CommunityScreen = lazyScreen(() => import('../../screens/CommunityScreen'));
 const ProfileScreen = lazyScreen(() => import('../../screens/ProfileScreen'));
@@ -27,7 +27,11 @@ const SegmentDetailScreen = lazyScreen(() =>
 const GroupManagementScreen = lazyScreen(() => import('../../screens/GroupManagementScreen'));
 const SupportDashboardScreen = lazyScreen(() => import('../../screens/SupportDashboardScreen'));
 const TrialDetailsScreen = lazyScreen(() => import('../../screens/TrialDetailsScreen'));
-const NotFoundScreen = lazyScreen(() => import('../../screens/NotFoundScreen'));
+// NotFoundScreen has no default export, so the named one is mapped onto the
+// shape `lazyScreen` expects.
+const NotFoundScreen = lazyScreen(() =>
+  import('../../screens/NotFoundScreen').then((m) => ({ default: m.NotFoundScreen }))
+);
 
 export const SocialStack = () => (
   <Stack.Navigator>

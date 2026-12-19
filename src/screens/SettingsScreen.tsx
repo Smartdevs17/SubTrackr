@@ -5,6 +5,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
 import { useTheme } from '../context/ThemeContext';
 import { useAuthStore } from '../store/authStore';
+import { useNotificationCenterStore } from '../store/notificationCenterStore';
 
 type SettingsNavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -16,6 +17,7 @@ export const SettingsScreen = () => {
   const [smsEnabled, setSmsEnabled] = useState(false);
   const [quietHoursEnabled, setQuietHoursEnabled] = useState(false);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const inboxUnread = useNotificationCenterStore((s) => s.getUnreadCount());
 
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -65,6 +67,62 @@ export const SettingsScreen = () => {
       </View>
 
       <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Notifications</Text>
+        <TouchableOpacity
+          style={styles.linkRow}
+          testID="notification-inbox-link"
+          accessibilityRole="button"
+          accessibilityLabel={
+            inboxUnread > 0
+              ? `Open notification inbox, ${inboxUnread} unread`
+              : 'Open notification inbox'
+          }
+          onPress={() => navigation.navigate('NotificationInbox')}>
+          <View style={styles.modeTextWrap}>
+            <Text style={styles.rowLabel}>
+              Notification Inbox{inboxUnread > 0 ? ` (${inboxUnread} unread)` : ''}
+            </Text>
+            <Text style={styles.modeSubLabel}>
+              Read, re-open and dismiss notifications delivered on any channel
+            </Text>
+          </View>
+          <Text style={styles.chevron}>›</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.linkRow}
+          testID="notification-preferences-link"
+          accessibilityRole="button"
+          accessibilityLabel="Open notification preferences"
+          onPress={() => navigation.navigate('NotificationPreferences')}>
+          <View style={styles.modeTextWrap}>
+            <Text style={styles.rowLabel}>Notification Preferences</Text>
+            <Text style={styles.modeSubLabel}>
+              Categories, channels, digest schedule, and quiet hours
+            </Text>
+          </View>
+          <Text style={styles.chevron}>›</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Delivery Status</Text>
+        <TouchableOpacity
+          style={styles.linkRow}
+          testID="delivery-status-link"
+          accessibilityRole="button"
+          accessibilityLabel="Open delivery status"
+          onPress={() => navigation.navigate('DeliveryStatus')}>
+          <View style={styles.modeTextWrap}>
+            <Text style={styles.rowLabel}>Delivery Status</Text>
+            <Text style={styles.modeSubLabel}>
+              Whether each notification was delivered, and any errors
+            </Text>
+          </View>
+          <Text style={styles.chevron}>›</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.section}>
         <Text style={styles.sectionTitle}>Delivery Channels</Text>
         <View style={styles.row}>
           <Text style={styles.rowLabel}>Push Notifications</Text>
@@ -108,6 +166,38 @@ export const SettingsScreen = () => {
         </View>
       </View>
 
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Search</Text>
+        <TouchableOpacity
+          style={styles.linkButton}
+          testID="advanced-search-link"
+          onPress={() => navigation.navigate('AdvancedSearch')}>
+          <Text style={styles.linkButtonText}>Advanced Subscription Search</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Privacy</Text>
+        <TouchableOpacity
+          style={styles.linkButton}
+          testID="consent-management-link"
+          onPress={() => navigation.navigate('ConsentManagement')}>
+          <Text style={styles.linkButtonText}>Consent Preferences</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.linkButton}
+          testID="sms-consent-link"
+          onPress={() => navigation.navigate('SmsConsent')}>
+          <Text style={styles.linkButtonText}>SMS Consent</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.linkButton}
+          testID="privacy-center-link"
+          onPress={() => navigation.navigate('PrivacyCenter')}>
+          <Text style={styles.linkButtonText}>Privacy Center</Text>
+        </TouchableOpacity>
+      </View>
+
       {__DEV__ && (
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Developer</Text>
@@ -148,6 +238,22 @@ function createStyles(colors: ReturnType<typeof useTheme>['colors']) {
       justifyContent: 'space-between',
       alignItems: 'center',
       marginBottom: 12,
+    },
+    linkRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 14,
+      paddingHorizontal: 12,
+      borderRadius: 12,
+      backgroundColor: colors.background.secondary,
+      borderWidth: 1,
+      borderColor: colors.border.default,
+    },
+    chevron: {
+      fontSize: 22,
+      fontWeight: '600',
+      color: colors.text.secondary,
+      paddingLeft: 8,
     },
     rowLabel: {
       flex: 1,
@@ -205,5 +311,14 @@ function createStyles(colors: ReturnType<typeof useTheme>['colors']) {
       paddingVertical: 12,
     },
     debugButtonText: { color: colors.onPrimary, fontWeight: '700' },
+    linkButton: {
+      backgroundColor: colors.background.card,
+      borderRadius: 8,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderWidth: 1,
+      borderColor: colors.border.default,
+    },
+    linkButtonText: { color: colors.text.primary, fontWeight: '600' },
   });
 }

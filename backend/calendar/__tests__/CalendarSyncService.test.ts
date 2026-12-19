@@ -1,4 +1,10 @@
-import { CalendarSyncService, type RemoteChange } from '../domain/CalendarSyncService';
+import {
+  CalendarExportTooLargeError,
+  CalendarSyncService,
+  MAX_ICS_EXPORT_BYTES,
+  type RemoteChange,
+} from '../domain/CalendarSyncService';
+import { createCalendarSyncController } from '../controller/calendarSyncController';
 import { SyncWorker } from '../domain/SyncWorker';
 
 describe('CalendarSyncService', () => {
@@ -141,6 +147,20 @@ describe('CalendarSyncService', () => {
       service.deleteEvent(event.id);
       expect(service.listEvents(connectionId)).toHaveLength(0);
       expect(service.getEvent(event.id)!.deleted).toBe(true);
+    });
+
+    it('creates upcoming billing events for each enabled user calendar', () => {
+      service.createConnection('user_1', 'ical', 'tok', undefined, 'a@a.com', 'ical', 'to_calendar', ['payment_due']);
+      const events = service.createUpcomingBillingEvents({
+        userId: 'user_1',
+        subscriptionId: 'sub_1',
+        billingAt: '2026-12-01T09:00:00Z',
+        amount: 12,
+        currency: 'USD',
+      });
+      expect(events).toHaveLength(2);
+      expect(events.every((event) => event.eventType === 'payment_due')).toBe(true);
+      expect(events[0].startTime).toBe('2026-12-01T09:00:00.000Z');
     });
   });
 
@@ -293,6 +313,40 @@ describe('CalendarSyncService', () => {
       expect(ics).toContain('BEGIN:VEVENT');
       expect(ics).toContain('SUMMARY:Netflix Due');
       expect(ics).toContain('END:VCALENDAR');
+    });
+
+    it('rejects exports that exceed the UTF-8 byte ceiling', () => {
+      const conn = service.createConnection('user_1', 'google', 'tok', undefined, 'a@a.com', 'cal');
+      service.createEvent(
+        conn.id,
+        'sub_1',
+        'renewal',
+        'é'.repeat(Math.ceil(MAX_ICS_EXPORT_BYTES / 2)),
+        'Renewal reminder',
+        '2025-02-01T09:00:00Z',
+        '2025-02-01T09:30:00Z',
+      );
+
+      expect(() => service.generateICS(conn.id)).toThrow(CalendarExportTooLargeError);
+    });
+
+    it('maps an oversized calendar export to status 413', () => {
+      const conn = service.createConnection('user_1', 'google', 'tok', undefined, 'a@a.com', 'cal');
+      service.createEvent(
+        conn.id,
+        'sub_1',
+        'renewal',
+        'x'.repeat(MAX_ICS_EXPORT_BYTES),
+        'Renewal reminder',
+        '2025-02-01T09:00:00Z',
+        '2025-02-01T09:30:00Z',
+      );
+      const controller = createCalendarSyncController({ syncService: service });
+
+      expect(controller.exportICS(conn.id)).toMatchObject({
+        success: false,
+        status: 413,
+      });
     });
   });
 

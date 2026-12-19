@@ -18,6 +18,8 @@ export const colors = {
 
   // Text colors (unchanged)
   text: '#f8fafc', // Slate 50
+  /** Alias of `text`; used across screens as the primary foreground token. */
+  textPrimary: '#f8fafc', // Slate 50
   textSecondary: '#cbd5e1', // Slate 300
 
   // On-brand colors (unchanged)
@@ -34,90 +36,12 @@ export const colors = {
   warningBackground: 'rgba(251, 191, 36, 0.2)', // Adjusted opacity
 };
 
-export const spacing = {
-  xs: 4,
-  sm: 8,
-  md: 16,
-  lg: 24,
-  xl: 32,
-  xxl: 48,
-};
 
-export const borderRadius = {
-  sm: 4,
-  md: 8,
-  lg: 12,
-  xl: 16,
-  round: 9999,
-  full: 9999,
-};
 
-export const typography = {
-  h1: {
-    fontSize: 32,
-    fontWeight: 'bold' as const,
-    lineHeight: 40,
-  },
-  h2: {
-    fontSize: 24,
-    fontWeight: 'bold' as const,
-    lineHeight: 32,
-  },
-  h3: {
-    fontSize: 20,
-    fontWeight: '600' as const,
-    lineHeight: 28,
-  },
-  body: {
-    fontSize: 16,
-    fontWeight: 'normal' as const,
-    lineHeight: 24,
-  },
-  body2: {
-    fontSize: 14,
-    fontWeight: 'normal' as const,
-    lineHeight: 20,
-  },
-  button: {
-    fontSize: 16,
-    fontWeight: '600' as const,
-    lineHeight: 20,
-  },
-  caption: {
-    fontSize: 14,
-    fontWeight: 'normal' as const,
-    lineHeight: 20,
-  },
-  small: {
-    fontSize: 12,
-    fontWeight: 'normal' as const,
-    lineHeight: 16,
-  },
-};
 
-export const shadows = {
-  sm: {
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
-  },
-  md: {
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  lg: {
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.15,
-    shadowRadius: 20,
-    elevation: 8,
-  },
-};
+
+// Layout tokens live in the shared UI package so the app and Storybook agree.
+export { spacing, borderRadius, typography, shadows } from '../../packages/ui/src/tokens';
 
 export const animation = {
   duration: {

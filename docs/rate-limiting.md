@@ -23,26 +23,37 @@ SubTrackr's API enforces rate limits to ensure fair usage and platform stability
 
 ## Overview
 
-Rate limiting protects the SubTrackr API from abusive traffic patterns while guaranteeing capacity for all users. Limits operate on three complementary windows:
+Rate limiting protects the SubTrackr API from abusive traffic patterns while guaranteeing capacity for all users. The primary algorithm is a **token bucket**:
 
-| Window | Description |
-|--------|-------------|
-| **Hourly** | Rolling 60-minute window |
-| **Daily** | Rolling 24-hour window |
-| **Monthly** | Rolling 30-day window |
+| Mechanism | Description |
+|-----------|-------------|
+| **Token bucket** | Continuous refill at a tier-specific rate up to burst capacity |
+| **Hourly / daily / monthly caps** | Hard quota ceilings on top of the bucket |
+| **Concurrency limit** | Caps simultaneous in-flight requests per key |
 
-In addition, a **burst token bucket** smooths short-lived traffic spikes, and a **concurrency limit** caps simultaneous in-flight requests per key.
+Public client tiers are **free**, **pro**, and **enterprise** (subscription `basic`/`premium` both map to **pro**).
 
 ---
 
 ## Rate Limit Tiers
 
-| Tier | Hourly | Daily | Monthly | Burst | Concurrent |
-|------|-------:|------:|--------:|------:|-----------:|
-| **Free** | 100 | 500 | 10,000 | 20 | 2 |
-| **Basic** | 500 | 2,500 | 50,000 | 50 | 5 |
-| **Premium** | 1,000 | 10,000 | 200,000 | 100 | 10 |
-| **Enterprise** | 10,000 | 100,000 | 2,000,000 | 500 | 50 |
+### Public tiers (free / pro / enterprise)
+
+| Tier | Hourly | Daily | Monthly | Burst | Refill (tokens/s) | Concurrent |
+|------|-------:|------:|--------:|------:|------------------:|-----------:|
+| **Free** | 100 | 500 | 10,000 | 20 | 1 | 2 |
+| **Pro** | 1,000 | 10,000 | 200,000 | 100 | 5 | 10 |
+| **Enterprise** | 10,000 | 100,000 | 2,000,000 | 500 | 20 | 50 |
+
+### Subscription tier mapping
+
+| Subscription | Rate-limit tier |
+|--------------|-----------------|
+| `free` | free |
+| `basic`, `premium` | pro |
+| `enterprise` | enterprise |
+
+Fine-grained per-subscription defaults (including `basic`) remain available via `TIER_RATE_LIMITS` for billing alignment.
 
 > **Note:** Tier limits are defaults. Per-key custom limits and bypass overrides take precedence. See [Custom Limits per API Key](#custom-limits-per-api-key).
 
@@ -50,13 +61,19 @@ In addition, a **burst token bucket** smooths short-lived traffic spikes, and a 
 
 ## How Rate Limits Work
 
-### Token bucket (burst)
+### Token bucket (primary)
 
-Each API key has a token bucket refilled at **1 token per second** up to the burst limit. A request consumes one token. If the bucket is empty the request is rejected even if the hourly window has remaining capacity.
+Each API key has a token bucket with:
 
-### Window counters
+- **Capacity** = burst limit for the tier
+- **Refill rate** = tier-specific tokens per second (continuous, not fixed-window)
+- **Cost** = 1 token per request
 
-Three independent sliding-window counters track requests per hour, per day, and per month. The most restrictive limit that has been exhausted determines the `Retry-After` value.
+A request is allowed only when at least one token is available. If the bucket is empty the API returns `429` with `Retry-After` derived from the deficit and refill rate. Short traffic spikes are absorbed up to burst capacity while the sustained rate stays bounded by refill.
+
+### Window counters (hard caps)
+
+Independent hourly, daily, and monthly counters enforce absolute quotas. Exhausting any window rejects the request even if the token bucket still has tokens. The most restrictive exhausted window determines `Retry-After`.
 
 ### Concurrency
 
@@ -66,10 +83,15 @@ A lightweight concurrency counter prevents stampedes. If an API key has `concurr
 
 The rate limiter identifies requests by, in order of preference:
 
-1. `X-API-Key` header
-2. `Authorization: Bearer <token>` header
+1. `Authorization: Bearer <token>` header
+2. `X-API-Key` header
 3. `X-User-ID` header
 4. Client IP address (unauthenticated fallback)
+
+`Authorization` is checked first, so a request carrying both headers is metered
+against the bearer token. This matters for services that send a shared secret
+in `Authorization` while also holding a customer API key — the secret is the
+metered identity.
 
 ---
 
@@ -82,16 +104,21 @@ Every non-bypassed API response includes the following headers:
 | `X-RateLimit-Limit` | integer | Hourly request limit for this API key |
 | `X-RateLimit-Remaining` | integer | Requests remaining in the current hourly window |
 | `X-RateLimit-Reset` | Unix timestamp (s) | Time when the hourly window resets |
-| `X-RateLimit-Policy` | string | Active policy, e.g. `premium;hourly=1000;daily=10000` |
-| `X-UserRateLimit-Limit` | integer | Per-user aggregate hourly limit |
-| `X-UserRateLimit-Remaining` | integer | Per-user requests remaining this hour |
-| `X-UserRateLimit-Reset` | Unix timestamp (s) | When the per-user hourly window resets |
+| `X-RateLimit-Burst-Remaining` | integer | Tokens left in the token bucket; a burst can exhaust these before the hourly cap does |
+| `X-RateLimit-Warning` | string | Present once usage passes 80% of the hourly limit |
+
+These headers reflect usage recorded from *earlier* requests, so the first
+response after startup still advertises the full quota. Usage is recorded when
+the response is written, whichever terminal method the handler uses — a raw
+`http.ServerResponse` writing via `res.writeHead` + `res.end` is metered just
+like an Express handler calling `res.json()`.
 
 On a `429` response:
 
 | Header | Type | Description |
 |--------|------|-------------|
 | `Retry-After` | integer (seconds) | How many seconds to wait before retrying |
+| `X-RateLimit-Retry-After-Ms` | integer (ms) | The same wait in milliseconds |
 
 ---
 
@@ -101,30 +128,18 @@ When a limit is exceeded the API returns HTTP **429 Too Many Requests**:
 
 ```json
 {
-  "status": 429,
   "error": "rate_limit_exceeded",
-  "message": "Rate limit exceeded. Retry after 47 seconds.",
-  "retryAfter": 47,
-  "limit": 100,
-  "remaining": 0,
-  "resetAt": 1722038400000
+  "message": "Rate limit exceeded. Retry after 47s.",
+  "retryAfterMs": 47000,
+  "retryAfterSec": 47
 }
 ```
+
+A per-user aggregate rejection uses `error: "user_rate_limit_exceeded"` with a `User-level rate limit exceeded` message.
 
 ### Soft-limit warnings
 
-Before a key reaches its limit the service emits a soft-limit warning at **80%** and **95%** usage. These do not reject requests but are returned in the response body alongside successful responses.
-
-```json
-{
-  "warning": "soft_limit_reached",
-  "usagePercent": 82,
-  "limit": 100,
-  "current": 82,
-  "tier": "FREE",
-  "message": "API usage at 82% of hourly limit (82/100)"
-}
-```
+Before a key reaches its limit the service emits a soft-limit warning at **80%** of hourly usage via the `X-RateLimit-Warning` response header. This does not reject the request.
 
 ---
 
@@ -412,6 +427,7 @@ Set custom rate limits for a specific API key.
 | `limits.monthlyLimit` | number | No | Override monthly request limit |
 | `limits.burstLimit` | number | No | Override burst token bucket size |
 | `limits.concurrentLimit` | number | No | Override max concurrent requests |
+| `limits.refillRatePerSecond` | number | No | Override token-bucket refill rate |
 
 ---
 

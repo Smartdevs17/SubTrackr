@@ -1,126 +1,179 @@
+import { NavigatorScreenParams } from '@react-navigation/native';
 import {
-  NavigatorScreenParams,
-  RouteProp,
-  useNavigation,
   useRoute,
+  useNavigation,
+  RouteProp,
+  NativeStackNavigationProp,
 } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { NotificationChannel, NotificationType } from '../types/notification';
 
-/**
- * Navigation types are intentionally explicit to avoid runtime route mismatches.
- *
- * Migration guide:
- * 1. Replace untyped `useNavigation()` with `useAppNavigation<'RouteName'>()`.
- * 2. Replace untyped `useRoute()` with `useAppRoute<'RouteName'>()`.
- * 3. For external navigation, use the typed `navigationRef` helpers in `navigationRef.ts`.
- */
+// ─────────────────────────────────────────────────────────────────────────────
+// Per-stack param lists
+//
+// Each module stack owns its own param list so TypeScript can enforce which
+// routes belong to which navigator. RootStackParamList (below) is kept as the
+// intersection of every per-stack list so screens that still reference it
+// continue to compile.
+// ─────────────────────────────────────────────────────────────────────────────
 
-export type RootStackParamList = {
-  Home: undefined;
+export type SubscriptionStackParamList = {
+  SubscriptionDashboard: undefined;
   AddSubscription: undefined;
   SubscriptionDetail: { id: string };
   EditSubscription: { id: string };
+  ChangePlan: { subscriptionId: string };
   CancellationFlow: { subscriptionId: string };
-  CancellationFunnelDashboard: undefined;
+  PauseSubscription: undefined;
+  UsageDashboard: undefined;
+  UsageAlerts: undefined;
+  PlanTemplates: undefined;
+};
+
+export type AnalyticsStackParamList = {
+  Analytics: undefined;
+  AnalyticsDashboard: undefined;
+  RevenueReport: undefined;
+  PerformanceDashboard: undefined;
+  ChurnPrediction: undefined;
+  ForecastingDashboard: undefined;
+};
+
+export type SettingsStackParamList = {
+  Settings: undefined;
+  LanguageSettings: undefined;
+  NotificationPreferences: undefined;
+  DeliveryStatus: undefined;
+  NotificationInbox: undefined;
+  EmailTemplateEditor: undefined;
+  TemplateVersionHistory: { type: NotificationType; channel: NotificationChannel };
+  GDPRSettings: undefined;
+  PrivacyCenter: undefined;
+  ConsentManagement: undefined;
+  SmsConsent: { userId?: string } | undefined;
+  DataExport: undefined;
+  DPALog: undefined;
+  TaxSettings: undefined;
+  TaxCompliance: undefined;
+  AdvancedSearch: undefined;
+};
+
+export type WalletStackParamList = {
   WalletConnect: undefined;
   CryptoPayment: { subscriptionId?: string } | undefined;
-  Community: undefined;
-  Profile: { subscriber?: string } | undefined;
-  Analytics: undefined;
-  SlaDashboard: undefined;
   InvoiceList: undefined;
   InvoiceDetail: { id: string };
   GDPRSettings: undefined;
   Settings: undefined;
   AccountAccess: undefined;
-  CalendarIntegration: undefined;
-  WebhookSettings: undefined;
-  WebhookLogs: { webhookId: string };
-  AccountingExport: undefined;
-  AdminDashboard: undefined;
-  LanguageSettings: undefined;
-  SessionManagement: undefined;
-  ErrorDashboard: undefined;
-  Import: undefined;
-  Export: undefined;
-  BatchOperations: undefined;
-  SegmentManagement: undefined;
-  SegmentDetail: { segmentId: string };
-  Gamification: undefined;
-  FraudDashboard: undefined;
-  GroupManagement: undefined;
-  TaxSettings: undefined;
-  CreditsAndPrepayments: undefined;
-  TaxCompliance: undefined;
-  SupportDashboard: undefined;
-  UsageDashboard: { subscriptionId?: string; planId?: string; name?: string } | undefined;
-  DeveloperPortal: undefined;
-  SandboxDashboard: undefined;
-  ApiKeyManagement: undefined;
-  DocumentationPortal: undefined;
-  IntegrationGuides: undefined;
-  MerchantOnboarding: undefined;
-  AffiliateDashboard: undefined;
-  LoyaltyDashboard: undefined;
-  CampaignManagement: undefined;
-  PromotionManagement: undefined;
-  PerformanceDashboard: undefined;
-  CustomerHealth: undefined;
-  BillingSettings: undefined;
-  BillingAlignment: undefined;
-  ChangePlan: { subscriptionId: string };
-  PauseResume: { id: string };
-  PaymentMethods: undefined;
-  AnalyticsDashboard: undefined;
-  TrialDetails: { trialId: string } | undefined;
-  ChurnPrediction: undefined;
   InvoiceCustomization: undefined;
   InvoiceMarketplace: undefined;
   InvoiceAnalytics: undefined;
-  PartnerDashboard: undefined;
-  NotFound: { reason?: string };
-  // Issue #547: GDPR
-  PrivacyCenter: undefined;
-  DataExport: undefined;
-  DPALog: undefined;
-  // Issue #548: Push notifications
-  NotificationPreferences: undefined;
-  // Issue #549: Email templates
-  EmailTemplateEditor: undefined;
-  // Issue #550: Advanced dunning
+  PaymentMethods: undefined;
+  CalendarIntegration: undefined;
+};
+
+export type AdminStackParamList = {
+  AdminDashboard: undefined;
+  MerchantOnboarding: undefined;
+  FraudDashboard: undefined;
+  ErrorDashboard: undefined;
+  SlaDashboard: undefined;
+  BillingSettings: undefined;
+  BillingAlignment: undefined;
   DunningDashboard: undefined;
-  PauseSubscription: { subscriptionId: string };
+  CreditsAndPrepayments: undefined;
+  SessionManagement: undefined;
   RoleManagement: undefined;
-  RevenueReport: undefined;
+  CustomerHealth: undefined;
 };
 
+export type DeveloperStackParamList = {
+  DeveloperPortal: undefined;
+  ApiPlayground: undefined;
+  SandboxDashboard: undefined;
+  ApiKeyManagement: undefined;
+  ApiKeys: undefined;
+  DocumentationPortal: undefined;
+  IntegrationGuides: undefined;
+  WebhookSettings: undefined;
+  WebhookLogs: undefined;
+  Import: undefined;
+  Export: undefined;
+  BatchOperations: undefined;
+  AccountingExport: undefined;
+};
+
+export type SocialStackParamList = {
+  Community: undefined;
+  Profile: { subscriber?: string } | undefined;
+  Gamification: undefined;
+  LoyaltyDashboard: undefined;
+  AffiliateDashboard: undefined;
+  CampaignManagement: undefined;
+  PromotionManagement: undefined;
+  SegmentManagement: undefined;
+  SegmentDetail: { segmentId: string };
+  GroupManagement: undefined;
+  SupportDashboard: undefined;
+  TrialDetails: undefined;
+  NotFound: { reason?: string };
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Composite types
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Union of every per-stack param list. Kept for backward compatibility so that
+ * screens importing `RootStackParamList` still get typed route params via
+ * `RouteProp<RootStackParamList, 'RouteName'>`.
+ *
+ * Prefer importing the specific stack param list (e.g. `SubscriptionStackParamList`)
+ * when you know which stack a screen belongs to.
+ */
+export type RootStackParamList = SubscriptionStackParamList &
+  AnalyticsStackParamList &
+  SettingsStackParamList &
+  WalletStackParamList &
+  AdminStackParamList &
+  DeveloperStackParamList &
+  SocialStackParamList;
+
+/** Bottom-tab navigator. Each tab renders one module stack. */
 export type TabParamList = {
-  HomeTab: NavigatorScreenParams<RootStackParamList> | undefined;
-  AddTab: undefined;
-  WalletTab: undefined;
-  AnalyticsTab: undefined;
-  RevenueTab: undefined;
-  SettingsTab: NavigatorScreenParams<RootStackParamList> | undefined;
+  HomeTab: NavigatorScreenParams<SubscriptionStackParamList> | undefined;
+  WalletTab: NavigatorScreenParams<WalletStackParamList> | undefined;
+  AnalyticsTab: NavigatorScreenParams<AnalyticsStackParamList> | undefined;
+  SettingsTab: NavigatorScreenParams<SettingsStackParamList> | undefined;
 };
 
-export type RootStackScreenRouteProp<RouteName extends keyof RootStackParamList> = RouteProp<
-  RootStackParamList,
-  RouteName
->;
+/** Root native-stack navigator. Contains the tab navigator plus standalone stacks. */
+export type RootNavigatorParamList = {
+  MainTabs: NavigatorScreenParams<TabParamList> | undefined;
+  SubscriptionStack: NavigatorScreenParams<SubscriptionStackParamList> | undefined;
+  AnalyticsStack: NavigatorScreenParams<AnalyticsStackParamList> | undefined;
+  WalletStack: NavigatorScreenParams<WalletStackParamList> | undefined;
+  SettingsStack: NavigatorScreenParams<SettingsStackParamList> | undefined;
+};
 
-export type RootStackScreenNavigationProp<RouteName extends keyof RootStackParamList> =
-  NativeStackNavigationProp<RootStackParamList, RouteName>;
+// ─────────────────────────────────────────────────────────────────────────────
+// Typed navigation helpers
+// ─────────────────────────────────────────────────────────────────────────────
 
-export type AppTabNavigationProp<RouteName extends keyof TabParamList> = NativeStackNavigationProp<
-  TabParamList,
-  RouteName
->;
+/**
+ * Typed wrapper around `useRoute` for any route in `RootStackParamList`.
+ * Usage:  const route = useAppRoute<'SegmentDetail'>();
+ */
+export function useAppRoute<RouteName extends keyof RootStackParamList>() {
+  return useRoute<RouteProp<RootStackParamList, RouteName>>();
+}
 
-export const useAppNavigation = <RouteName extends keyof RootStackParamList>() =>
-  useNavigation<RootStackScreenNavigationProp<RouteName>>();
-
-export const useAppRoute = <RouteName extends keyof RootStackParamList>() =>
-  useRoute<RootStackScreenRouteProp<RouteName>>();
-
-export const useAppTabNavigation = <RouteName extends keyof TabParamList>() =>
-  useNavigation<AppTabNavigationProp<RouteName>>();
+/**
+ * Typed wrapper around `useNavigation` for any route in `RootStackParamList`.
+ * The `RouteName` generic is propagated to `NativeStackNavigationProp` so that
+ * `navigation.setOptions(...)` is typed for the current screen.
+ * Usage:  const navigation = useAppNavigation<'SegmentDetail'>();
+ */
+export function useAppNavigation<RouteName extends keyof RootStackParamList>() {
+  return useNavigation<NativeStackNavigationProp<RootStackParamList, RouteName>>();
+}

@@ -225,11 +225,7 @@ export function mergeLWWMap<T>(local: LWWMap<T>, remote: LWWMap<T>): LWWMap<T> {
 // ── CRDT Operation envelope ───────────────────────────────────────────────────
 
 export type CRDTOpType =
-  | 'lww_set'
-  | 'orset_add'
-  | 'orset_remove'
-  | 'pncounter_increment'
-  | 'pncounter_decrement';
+  'lww_set' | 'orset_add' | 'orset_remove' | 'pncounter_increment' | 'pncounter_decrement';
 
 /**
  * A single CRDT operation ready to be queued offline and replayed on sync.
@@ -297,6 +293,8 @@ export interface CRDTSyncRequest {
   operations: CRDTOperation[];
   /** Local CRDT state for entities that have pending operations. */
   entityStates: EntityCRDTState[];
+  /** `cursor` from the previous sync response; omit on first sync. */
+  since?: number;
 }
 
 /**
@@ -311,4 +309,6 @@ export interface CRDTSyncResponse {
   conflicts: CRDTConflict[];
   /** ISO timestamp of the sync. */
   syncedAt: string;
+  /** Position in the server's sync log; send it back as `since` next time. */
+  cursor?: number;
 }

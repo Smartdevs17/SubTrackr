@@ -1,53 +1,70 @@
-export interface SubTrackrClientConfig {
-  baseUrl?: string;
-  apiKey?: string;
-  token?: string;
-}
+export { SubTrackrClient } from './client';
+export type {
+  SDKOptions,
+  Plan,
+  Subscription,
+  Webhook,
+  BillingInterval,
+  Interval,
+  SubscriptionStatus,
+} from './types';
+export {
+  INTERVALS,
+  INTERVAL_SECONDS,
+  SUBSCRIPTION_STATUSES,
+  intervalSeconds,
+  isInterval,
+  isSubscriptionStatus,
+} from '../../../shared/types/contract';
+export {
+  ApiError,
+  AuthenticationError,
+  SubTrackrError,
+  UnsupportedVersionError,
+  VersionMismatchError,
+  parseErrorBody,
+  apiErrorFromBody,
+} from './errors';
+export type { ParsedErrorBody } from './errors';
+export { TypedSubTrackrClient } from './typedClient';
+export type {
+  TypedClientOptions,
+  RequestOptions,
+  ApiSuccessEnvelope,
+  ApiErrorEnvelope,
+  ApiEnvelope,
+  PaginationMeta,
+  ClientMetrics,
+} from './typedClient';
+export { withRetry, RetryableError, isRetryableStatus, parseRetryAfterMs } from './retry';
+export type { RetryOptions, RetryResult } from './retry';
 
-export class SubTrackrClient {
-  private baseUrl: string;
-  private apiKey?: string;
-  private token?: string;
+// ── Circuit breaker & resilience (Issue #2216) ────────────────────────────────
+export { CircuitBreaker, CircuitOpenError } from './circuitBreaker';
+export type { CircuitBreakerOptions, CircuitState } from './circuitBreaker';
+export { withResilience, withResilienceAndBreaker } from './resilience';
+export type { ResilienceOptions, ResilienceResult } from './resilience';
 
-  constructor(config: SubTrackrClientConfig = {}) {
-    this.baseUrl = config.baseUrl || 'https://api.subtrackr.io/v1';
-    this.apiKey = config.apiKey;
-    this.token = config.token;
-  }
+// ── Versioning & deprecation ─────────────────────────────────────────────────
+export {
+  SDK_VERSION,
+  SDK_VERSION_INFO,
+  CURRENT_API_VERSION,
+  MIN_SUPPORTED_API_VERSION,
+  REMOVED_API_VERSIONS,
+  assessApiVersionCompatibility,
+  parseSemVer,
+  compareSemVer,
+  satisfiesMinVersion,
+} from './version';
+export type { VersionCompatibility, SemVer } from './version';
 
-  private getHeaders(): Record<string, string> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
-    }
-    if (this.apiKey) {
-      headers['X-API-Key'] = this.apiKey;
-    }
-    return headers;
-  }
-
-  async getSubscriptions(): Promise<any[]> {
-    const res = await fetch(`${this.baseUrl}/subscriptions`, {
-      method: 'GET',
-      headers: this.getHeaders(),
-    });
-    if (!res.ok) {
-      throw new Error(`SubTrackr API Error: ${res.statusText}`);
-    }
-    return res.json();
-  }
-
-  async createSubscription(data: Record<string, any>): Promise<any> {
-    const res = await fetch(`${this.baseUrl}/subscriptions`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(data),
-    });
-    if (!res.ok) {
-      throw new Error(`SubTrackr API Error: ${res.statusText}`);
-    }
-    return res.json();
-  }
-}
+export {
+  RemovedError,
+  DeprecationRegistry,
+  warnDeprecated,
+  throwIfRemoved,
+  deprecated,
+  withDeprecationWarning,
+} from './deprecation';
+export type { DeprecationNotice } from './deprecation';

@@ -11,6 +11,8 @@ import type {
   WebhookRetryPolicy,
   WebhookSecret,
 } from '../../../src/types/webhook';
+import { eventCatalog } from '../webhook/eventCatalog';
+import { eventSchemaValidator } from '../webhook/eventSchemaValidator';
 
 export type { WebhookEventInput } from '../../../src/types/webhook';
 
@@ -20,7 +22,13 @@ export interface RegisterWebhookInput {
   merchantId: string;
   url: string;
   events: WebhookEventType[];
-  secretKey: string;
+  /**
+   * Signing secret. Required when `signingEnabled` is true (default). Partners
+   * that opt out of signing leave this undefined and set `signingEnabled: false`.
+   */
+  secretKey?: string;
+  /** When false, deliveries are sent unsigned. Default: true. Closes #1751. */
+  signingEnabled?: boolean;
   retryPolicy?: Partial<WebhookRetryPolicy>;
   rateLimitPerMinute?: number;
   rateLimit?: WebhookRateLimitConfig;
@@ -104,19 +112,34 @@ export const buildWebhookPayload = (input: WebhookEventInput): WebhookEventPaylo
   };
 };
 
+/**
+ * Determines whether a given event type should be delivered to this webhook.
+ *
+ * Subscription patterns are matched with wildcard support:
+ *  - `"*"` — matches every event type
+ *  - `"subscription.*"` — matches all events whose type starts with `subscription.`
+ *  - `"payment.failed"` — exact match only
+ *
+ * Paused webhooks always return false regardless of pattern.
+ */
 export const isWebhookEventAllowed = (
   webhook: Pick<WebhookConfig, 'events' | 'isPaused'>,
   eventType: WebhookEventType
-): boolean => !webhook.isPaused && webhook.events.includes(eventType);
+): boolean => {
+  if (webhook.isPaused) return false;
+  return webhook.events.some((pattern) => eventCatalog.matchesWildcard(pattern, eventType));
+};
 
 /** Returns true if `signature` matches any signing secret currently valid for `webhook`. */
 export const verifyWebhookSignatureAny = (
-  webhook: Pick<WebhookConfig, 'secrets' | 'secretKey'>,
+  webhook: Pick<WebhookConfig, 'secrets' | 'secretKey' | 'signingEnabled'>,
   signature: string,
   payload: WebhookEventPayload,
   at: number = Date.now()
 ): boolean => {
-  const secrets = webhook.secrets?.length ? webhook.secrets : [{ key: webhook.secretKey, createdAt: at, validFrom: at }];
+  // Unsigned webhooks have no secrets to verify against.
+  if (webhook.signingEnabled === false) return false;
+  const secrets = webhook.secrets?.length ? webhook.secrets : webhook.secretKey ? [{ key: webhook.secretKey, createdAt: at, validFrom: at }] : [];
   return secrets.some((secret) => {
     if (at < secret.validFrom) return false;
     if (secret.validUntil !== undefined && at > secret.validUntil) return false;
@@ -142,13 +165,22 @@ export class WebhookDeliveryService {
   registerWebhook(input: RegisterWebhookInput): WebhookConfig {
     const id = createId('whk');
     const createdAt = now();
+    const signingEnabled = input.signingEnabled ?? true;
+    // When signing is enabled a secret is required; when disabled, no secret
+    // is stored and outbound deliveries skip the signature header.
+    if (signingEnabled && !input.secretKey) {
+      throw new Error('secretKey is required when signingEnabled is true');
+    }
     const config: WebhookConfig = {
       id,
       merchantId: input.merchantId,
       url: input.url,
       events: [...input.events],
-      secretKey: input.secretKey,
-      secrets: [{ key: input.secretKey, createdAt, validFrom: createdAt }],
+      secretKey: signingEnabled ? input.secretKey : undefined,
+      secrets: signingEnabled && input.secretKey
+        ? [{ key: input.secretKey, createdAt, validFrom: createdAt }]
+        : [],
+      signingEnabled,
       retryPolicy: clampRetryPolicy(input.retryPolicy),
       rateLimitPerMinute: input.rateLimitPerMinute,
       rateLimit: input.rateLimit,
@@ -173,11 +205,18 @@ export class WebhookDeliveryService {
     const existing = this.webhooks.get(id);
     if (!existing) throw new Error(`Webhook ${id} not found`);
 
+    const signingEnabled = input.signingEnabled ?? existing.signingEnabled;
+    if (signingEnabled && !input.secretKey && !existing.secretKey) {
+      throw new Error('secretKey is required when signingEnabled is true');
+    }
+
+    const secretKey = input.secretKey ?? existing.secretKey;
     const next: WebhookConfig = {
       ...existing,
       url: input.url ?? existing.url,
       events: input.events ? [...input.events] : existing.events,
-      secretKey: input.secretKey ?? existing.secretKey,
+      signingEnabled,
+      secretKey: signingEnabled ? secretKey : undefined,
       retryPolicy: clampRetryPolicy(input.retryPolicy ?? existing.retryPolicy),
       rateLimitPerMinute: input.rateLimitPerMinute ?? existing.rateLimitPerMinute,
       rateLimit: input.rateLimit ?? existing.rateLimit,
@@ -408,7 +447,9 @@ export class WebhookDeliveryService {
     if (!isWebhookEventAllowed(webhook, input.eventType)) return null;
 
     const payload = buildWebhookPayload(input);
-    const signature = signWebhookPayload(payload, webhook.secretKey);
+    const signature = webhook.signingEnabled && webhook.secretKey
+      ? signWebhookPayload(payload, webhook.secretKey)
+      : undefined;
     const idempotencyKey = input.idempotencyKey ?? `${payload.id}:${webhook.id}`;
     if (this.isWithinIdempotencyWindow(idempotencyKey)) {
       const delivery: WebhookDelivery = {
@@ -478,6 +519,79 @@ export class WebhookDeliveryService {
     return result;
   }
 
+  /**
+   * Sends a simulated test webhook delivery to the webhook's configured URL.
+   *
+   * Generates a realistic sample payload from the event catalog schema, signs it
+   * with the webhook's current secret, and dispatches it — bypassing idempotency
+   * deduplication and rate limiting so developers can rapidly invoke tests from
+   * the developer portal or CLI without interference.
+   *
+   * @param webhookId - The webhook to test.
+   * @param eventType - Which event type to simulate. Falls back to the first subscribed
+   *                    event if omitted.
+   * @param customPayload - Optional payload fields to merge over the generated example.
+   * @returns The delivery record for the simulated attempt.
+   */
+  async testWebhook(
+    webhookId: string,
+    eventType?: WebhookEventType,
+    customPayload?: Record<string, unknown>
+  ): Promise<WebhookDeliveryResult> {
+    const webhook = this.webhooks.get(webhookId);
+    if (!webhook) throw new Error(`Webhook ${webhookId} not found`);
+
+    // Resolve the event type to test — prefer the caller's choice, otherwise use the
+    // first concrete (non-wildcard) subscribed event, and finally fall back to the
+    // first entry in the catalog so the test always has a valid schema to work with.
+    const resolvedEventType: WebhookEventType =
+      eventType ??
+      (webhook.events.find((e) => !e.includes('*')) as WebhookEventType | undefined) ??
+      (eventCatalog.getActiveEvents()[0]?.type as WebhookEventType);
+
+    const schemaExample = eventSchemaValidator.generateExample(resolvedEventType) ?? {};
+    const testId = createId('tevt');
+    const testPayload: WebhookEventPayload = {
+      id: testId,
+      webhookId,
+      eventType: resolvedEventType,
+      occurredAt: now(),
+      merchantId: webhook.merchantId,
+      subscription: schemaExample['subscription'] as WebhookEventPayload['subscription'],
+      plan: schemaExample['plan'] as WebhookEventPayload['plan'],
+      payloadVersion: 1,
+      ...(customPayload as Partial<WebhookEventPayload>),
+    };
+
+    const signature = webhook.signingEnabled && webhook.secretKey
+      ? signWebhookPayload(testPayload, webhook.secretKey)
+      : undefined;
+    const idempotencyKey = `test:${testId}`;
+
+    const delivery: WebhookDelivery = {
+      id: createId('tdel'),
+      webhookId,
+      eventId: testPayload.id,
+      eventType: resolvedEventType,
+      url: webhook.url,
+      payload: testPayload,
+      status: 'pending',
+      attempts: 0,
+      maxAttempts: webhook.retryPolicy.maxRetries,
+      createdAt: now(),
+      updatedAt: now(),
+      signature,
+      idempotencyKey,
+    };
+
+    this.deliveries.set(delivery.id, delivery);
+    // sendWithRetry handles the HTTP dispatch; test deliveries use the full
+    // retry machinery so portal users see realistic latency + status codes.
+    const result = await this.sendWithRetry(webhook, delivery);
+    this.deliveries.set(delivery.id, result.delivery);
+    return result;
+  }
+
   async retryWebhookDelivery(deliveryId: string): Promise<WebhookDeliveryResult> {
     const existing = this.deliveries.get(deliveryId);
     if (!existing) throw new Error(`Delivery ${deliveryId} not found`);
@@ -521,11 +635,14 @@ export class WebhookDeliveryService {
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'X-SubTrackr-Signature': delivery.signature,
       'X-SubTrackr-Event-Type': delivery.eventType,
       'X-SubTrackr-Event-Id': delivery.eventId,
       [WEBHOOK_IDEMPOTENCY_HEADER]: delivery.idempotencyKey,
     };
+    // Only attach the signature header when signing is enabled for this webhook.
+    if (delivery.signature) {
+      headers['X-SubTrackr-Signature'] = delivery.signature;
+    }
     if (payloadTruncated) {
       headers['X-SubTrackr-Payload-Truncated'] = 'true';
       headers['X-SubTrackr-Payload-Hash'] = payloadHash as string;
