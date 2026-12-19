@@ -14,6 +14,8 @@ and cross-origin/token misuse.
 - **Scope enforcement**: requires `calendar:sync`.
 - **Resource binding**: token `sub` must match the connection owner; optional tenant id
   must match (`x-tenant-id` / `tenant_id` claim).
+- **ICS export ceiling**: calendar exports are limited to 1 MiB of UTF-8 content.
+  Oversized exports stop during generation and return HTTP `413 Payload Too Large`.
 
 Code:
 - `backend/src/middleware/calendar_sync.ts` — claim/origin validation.

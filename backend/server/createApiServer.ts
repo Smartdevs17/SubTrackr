@@ -417,7 +417,7 @@ export function createApiServer(options: CreateApiServerOptions = {}): Express {
   // ICS export
   calRouter.get('/connections/:id/export.ics', (req: Request, res: Response) => {
     const result = calendarController.exportICS(req.params.id);
-    if (!result.success) { res.status(404).json(result); return; }
+    if (!result.success) { res.status(result.status ?? 404).json(result); return; }
     res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="subscriptions.ics"');
     res.send(result.data?.ics);
