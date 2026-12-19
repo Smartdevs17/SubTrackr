@@ -85,6 +85,9 @@ load-tests/reports/*
 # Test snapshots
 __snapshots__/
 *.snap
+*testsnapshot*
+testsnapshot*/
+**/testsnapshot*/
 
 # Build artifacts
 build_errors*.txt
