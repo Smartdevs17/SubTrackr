@@ -75,6 +75,7 @@ import { createPaymentSplitRouter } from '../services/payment/router/paymentSpli
 // ── Calendar + renewal reminders ──────────────────────────────────────────────
 import { calendarSyncService } from '../calendar/domain/CalendarSyncService';
 import { createCalendarSyncController } from '../calendar/controller/calendarSyncController';
+import { TurboIcalFeedCache } from '../calendar/domain/TurboIcalFeedCache';
 import { RenewalReminderScheduler } from '../calendar/domain/RenewalReminderScheduler';
 import { createRenewalReminderController } from '../calendar/controller/renewalReminderController';
 
@@ -122,6 +123,7 @@ const paddleWebhookVerifier = PaddleWebhookVerifier.fromEnvironment();
 
 const renewalScheduler = new RenewalReminderScheduler(calendarSyncService);
 const calendarController = createCalendarSyncController({ syncService: calendarSyncService });
+const icalFeedCache = new TurboIcalFeedCache();
 const reminderController = createRenewalReminderController({ scheduler: renewalScheduler });
 
 /**
@@ -375,25 +377,34 @@ export function createApiServer(options: CreateApiServerOptions = {}): Express {
     res.json(calendarController.getConnection(req.params.id));
   });
   calRouter.patch('/connections/:id', (req: Request, res: Response) => {
-    res.json(calendarController.updateConnectionSettings(req.params.id, req.body));
+    const result = calendarController.updateConnectionSettings(req.params.id, req.body);
+    if (result.success) icalFeedCache.invalidate(req.params.id);
+    res.json(result);
   });
   calRouter.delete('/connections/:id', (req: Request, res: Response) => {
-    res.json(calendarController.disconnectConnection(req.params.id));
+    const result = calendarController.disconnectConnection(req.params.id);
+    if (result.success) icalFeedCache.invalidate(req.params.id);
+    res.json(result);
   });
 
   // Events
   calRouter.post('/connections/:id/events', (req: Request, res: Response) => {
     const result = calendarController.createEvent(req.params.id, req.body);
+    if (result.success) icalFeedCache.invalidate(req.params.id);
     res.status(result.success ? 201 : (result.status ?? 400)).json(result);
   });
   calRouter.get('/connections/:id/events', (req: Request, res: Response) => {
     res.json(calendarController.listEvents(req.params.id));
   });
   calRouter.patch('/events/:id', (req: Request, res: Response) => {
-    res.json(calendarController.updateEvent(req.params.id, req.body));
+    const result = calendarController.updateEvent(req.params.id, req.body);
+    if (result.success) icalFeedCache.invalidate(String((result.data as { connectionId?: string } | undefined)?.connectionId ?? ''));
+    res.json(result);
   });
   calRouter.delete('/events/:id', (req: Request, res: Response) => {
-    res.json(calendarController.deleteEvent(req.params.id));
+    const result = calendarController.deleteEvent(req.params.id);
+    if (result.success) icalFeedCache.invalidate(String((result.data as { connectionId?: string } | undefined)?.connectionId ?? ''));
+    res.json(result);
   });
   calRouter.get('/subscriptions/:subId/events', (req: Request, res: Response) => {
     res.json(calendarController.listEventsBySubscription(req.params.subId));
@@ -405,13 +416,19 @@ export function createApiServer(options: CreateApiServerOptions = {}): Express {
 
   // Sync operations
   calRouter.post('/connections/:id/sync/push', (req: Request, res: Response) => {
-    res.json(calendarController.pushSync(req.params.id));
+    const result = calendarController.pushSync(req.params.id);
+    icalFeedCache.invalidate(req.params.id);
+    res.json(result);
   });
   calRouter.post('/connections/:id/sync/pull', (req: Request, res: Response) => {
-    res.json(calendarController.pullSync(req.params.id, req.body?.remoteChanges ?? []));
+    const result = calendarController.pullSync(req.params.id, req.body?.remoteChanges ?? []);
+    icalFeedCache.invalidate(req.params.id);
+    res.json(result);
   });
   calRouter.post('/connections/:id/sync/full', (req: Request, res: Response) => {
-    res.json(calendarController.fullSync(req.params.id, req.body?.remoteChanges ?? []));
+    const result = calendarController.fullSync(req.params.id, req.body?.remoteChanges ?? []);
+    icalFeedCache.invalidate(req.params.id);
+    res.json(result);
   });
 
   // ICS export
@@ -421,6 +438,42 @@ export function createApiServer(options: CreateApiServerOptions = {}): Express {
     res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="subscriptions.ics"');
     res.send(result.data?.ics);
+  });
+
+  calRouter.get('/feed.ics/:connectionId', (req: Request, res: Response) => {
+    try {
+      const lookup = icalFeedCache.getOrCreate(req.params.connectionId, () => {
+        const result = calendarController.exportICS(req.params.connectionId);
+        if (!result.success || !result.data?.ics) {
+          throw new Error(result.error ?? 'iCal feed not found');
+        }
+        return result.data.ics;
+      });
+      const requestLogger = (req as unknown as {
+        log?: { info: (message: string, context?: unknown) => void };
+      }).log;
+      requestLogger?.info('iCal feed cache lookup', {
+        connectionId: req.params.connectionId,
+        cache: lookup.hit ? 'hit' : 'miss',
+      });
+      res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+      res.setHeader('Cache-Control', 'private, max-age=300, stale-while-revalidate=900');
+      res.setHeader('X-SubTrackr-Cache', lookup.hit ? 'HIT' : 'MISS');
+      res.send(lookup.value);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'iCal feed not found';
+      const requestLogger = (req as unknown as {
+        log?: { warn: (message: string, context?: unknown) => void };
+      }).log;
+      requestLogger?.warn('iCal feed request failed', {
+        connectionId: req.params.connectionId,
+        error: message,
+      });
+      res.status(message.toLowerCase().includes('not found') ? 404 : 400).json({
+        success: false,
+        error: message,
+      });
+    }
   });
 
   // Webhook notifications from calendar providers
