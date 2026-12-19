@@ -39,7 +39,7 @@ export class CircuitOpenError extends Error {
 
   constructor(name: string, openUntil: number) {
     super(
-      `Circuit breaker "${name}" is OPEN. Recovery attempt allowed at ${new Date(openUntil).toISOString()}`,
+      `Circuit breaker "${name}" is OPEN. Recovery attempt allowed at ${new Date(openUntil).toISOString()}`
     );
     this.name = 'CircuitOpenError';
     this.circuitName = name;
