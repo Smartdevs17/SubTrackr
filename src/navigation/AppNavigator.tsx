@@ -24,6 +24,7 @@ import type { SubscriptionTier } from '../types/subscription';
 
 const HomeScreen = lazyScreen(() => import('../screens/HomeScreen'));
 const SettingsScreen = lazyScreen(() => import('../screens/SettingsScreen').then(m => ({ default: m.SettingsScreen })));
+const AccountAccessScreen = lazyScreen(() => import('../screens/AccountAccessScreen'));
 
 const AddSubscriptionScreen = lazyScreen(() => import('../screens/AddSubscriptionScreen'));
 const CancellationFlowScreen = lazyScreen(() => import('../screens/CancellationFlowScreen'));
@@ -296,6 +297,11 @@ const HomeStack = () => (
   <Stack.Navigator>
     <Stack.Screen name="Home" component={HomeScreen} options={{ headerShown: false }} />
     <Stack.Screen
+      name="AccountAccess"
+      component={AccountAccessScreen}
+      options={{ title: 'SubTrackr Account', headerShown: true }}
+    />
+    <Stack.Screen
       name="AddSubscription"
       component={AddSubscriptionScreen}
       options={{ headerShown: false }}
@@ -446,6 +452,11 @@ const HomeStack = () => (
 const SettingsStack = () => (
   <Stack.Navigator>
     <Stack.Screen name="Settings" component={SettingsScreen} options={{ headerShown: false }} />
+    <Stack.Screen
+      name="AccountAccess"
+      component={AccountAccessScreen}
+      options={{ title: 'SubTrackr Account', headerShown: true }}
+    />
     <Stack.Screen
       name="CalendarIntegration"
       component={CalendarIntegrationScreen}

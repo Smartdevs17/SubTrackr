@@ -1,8 +1,10 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity } from 'react-native';
+import { Alert, View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity } from 'react-native';
 import { useThemeColors } from '../hooks/useThemeColors';
 import { useNotificationPreferencesStore } from '../store/notificationPreferencesStore';
 import type { OptInCategory, NotificationPriority } from '../services/pushScheduleEngine';
+import { useAuthStore } from '../store/authStore';
+import { accountService } from '../services/accountService';
 
 const OPT_IN_LABELS: Record<OptInCategory, { label: string; desc: string }> = {
   billing: { label: 'Billing & Payments', desc: 'Payment due, charge results, invoice ready' },
@@ -40,6 +42,30 @@ const NotificationPreferencesScreen = () => {
   const styles = React.useMemo(() => createStyles(colors), [colors]);
   const { preferences, toggleCategory, setQuietHours, updatePreferences } =
     useNotificationPreferencesStore();
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+
+  const toggleEmailReminders = async (enabled: boolean) => {
+    if (!isAuthenticated) {
+      updatePreferences({ emailRemindersEnabled: false });
+      Alert.alert(
+        'Sign in required',
+        'Email reminders require a signed-in account. Local renewal notifications will continue to work.'
+      );
+      return;
+    }
+
+    try {
+      await accountService.updateEmailReminderPreference(enabled);
+      updatePreferences({ emailRemindersEnabled: enabled });
+    } catch (error) {
+      Alert.alert(
+        'Email reminders unavailable',
+        `Local renewal notifications remain enabled, but the email reminder setting was not changed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`
+      );
+    }
+  };
 
   const priorityOrder: NotificationPriority[] = ['critical', 'informative', 'marketing'];
 
@@ -52,6 +78,25 @@ const NotificationPreferencesScreen = () => {
       <Text style={styles.subtitle}>
         Control which notifications you receive, when they're delivered, and how they're batched.
       </Text>
+
+      <View style={styles.card}>
+        <View style={styles.row}>
+          <View style={styles.rowText}>
+            <Text style={styles.rowLabel}>Renewal email reminders</Text>
+            <Text style={styles.rowDesc}>
+              Email reminders are queued for upcoming renewals. Local notifications remain enabled
+              as a fallback.
+            </Text>
+          </View>
+          <Switch
+            value={preferences.emailRemindersEnabled}
+            onValueChange={toggleEmailReminders}
+            accessibilityLabel="Toggle renewal email reminders"
+            accessibilityRole="switch"
+            accessibilityState={{ checked: preferences.emailRemindersEnabled }}
+          />
+        </View>
+      </View>
 
       {/* Opt-in categories */}
       <View style={styles.card}>

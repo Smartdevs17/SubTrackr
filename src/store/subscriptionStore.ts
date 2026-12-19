@@ -52,6 +52,8 @@ import {
 } from '../utils/proration';
 import { crossChainRoutingService } from '../services/crossChainRoutingService';
 import { crossChainNotificationService } from '../services/crossChainNotificationService';
+import { accountService } from '../services/accountService';
+import { useAuthStore } from './authStore';
 
 const STORAGE_KEY = 'subtrackr-subscriptions';
 const STORE_VERSION = 2;
@@ -495,7 +497,19 @@ export const useSubscriptionStore = create<SubscriptionState>()(
             metadata: get().crdtMetadata || {},
           };
 
-          const mergedState = await mockSyncApiCall(localState);
+          await syncRenewalReminders(get().subscriptions);
+          const isAuthenticated = useAuthStore.getState().isAuthenticated;
+          const mergedState = isAuthenticated
+            ? {
+                subscriptions: Object.fromEntries(
+                  (await accountService.syncSubscriptions(get().subscriptions)).map((subscription) => [
+                    subscription.id,
+                    normalizeSubscription(subscription),
+                  ])
+                ),
+                metadata: get().crdtMetadata || {},
+              }
+            : await mockSyncApiCall(localState);
           const subscriptionsArray = Object.values(mergedState.subscriptions);
 
           set({
@@ -506,7 +520,6 @@ export const useSubscriptionStore = create<SubscriptionState>()(
           });
 
           get().calculateStats();
-          await syncRenewalReminders(get().subscriptions);
           await useCalendarStore.getState().syncSubscriptions(get().subscriptions);
         } catch (err) {
           const appError = errorHandler.handleError(err as Error, {

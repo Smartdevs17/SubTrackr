@@ -32,6 +32,7 @@ export type RootStackParamList = {
   InvoiceDetail: { id: string };
   GDPRSettings: undefined;
   Settings: undefined;
+  AccountAccess: undefined;
   CalendarIntegration: undefined;
   WebhookSettings: undefined;
   WebhookLogs: { webhookId: string };

@@ -11,6 +11,8 @@ export interface QuietHoursConfig {
 }
 
 export interface NotificationPreferences {
+  /** Renewal email reminders are opt-in and require a signed-in account. */
+  emailRemindersEnabled: boolean;
   /** Per-category opt-in flags */
   optInCategories: Record<OptInCategory, boolean>;
   /** Digest batching instead of individual pushes */
@@ -32,6 +34,7 @@ interface NotificationPreferencesState {
 }
 
 const DEFAULT_PREFERENCES: NotificationPreferences = {
+  emailRemindersEnabled: false,
   optInCategories: {
     billing: true,
     product: true,
