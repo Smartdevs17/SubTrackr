@@ -176,3 +176,5 @@ bundle-size-report.json
 size-limit-report*.json
 jest-babel.config.js.bak
 .metro-health-check*
+__pycache__/
+*.pyc

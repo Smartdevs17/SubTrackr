@@ -62,6 +62,13 @@ export-bundle-test: ## Run export bundle unit tests
 calendar-sync-test: ## Run calendar sync hardening tests
 	npx jest --config jest.backend.config.js --testPathPattern=backend/src/middleware/__tests__/calendar_sync.test.ts --runInBand
 
+connected-account-test: ## Run connected account hardening tests (issue #2499)
+	npx jest --config jest.backend.config.js --testMatch '**/ml-service/app/connected_account/__tests__/**/*.test.ts' --runInBand
+	npx jest --config jest.backend.config.js --testMatch '**/apps/web/components/connected_account/__tests__/**/*.test.ts' --runInBand
+	cd ml-service && python3 -m unittest tests.test_connected_account
+
+.PHONY: connected-account-test
+
 dev-import-wizard: import-wizard-test ## Zero-config local check for import wizard
 
 dev-export-bundle: export-bundle-test ## Zero-config local check for export bundle
