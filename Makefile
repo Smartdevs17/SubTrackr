@@ -62,6 +62,12 @@ export-bundle-test: ## Run export bundle unit tests
 calendar-sync-test: ## Run calendar sync hardening tests
 	npx jest --config jest.backend.config.js --testPathPattern=backend/src/middleware/__tests__/calendar_sync.test.ts --runInBand
 
+renewal-notice-test: ## Run renewal notice coalescing tests (issue #2488)
+	npx jest --config jest.backend.config.js --testMatch '**/packages/categorization/**/__tests__/**/*.test.ts' --runInBand
+	npx jest --config jest.backend.config.js --testPathPattern packages/pricing/__tests__/renewal_notice.test.ts --runInBand
+
+.PHONY: renewal-notice-test
+
 dev-import-wizard: import-wizard-test ## Zero-config local check for import wizard
 
 dev-export-bundle: export-bundle-test ## Zero-config local check for export bundle
