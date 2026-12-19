@@ -5,7 +5,8 @@ export type { PoolConfig, PoolMetrics } from './connectionPool';
 // ── Repository pattern (#405) ─────────────────────────────────────────────────
 export * from './repositories';
 
-// ── API Response Envelope & Infrastructure (Issue #401) ───────────────────────
+// ── Existing services ─────────────────────────────────────────────────────────
+// ── API Response Envelope (Issue #401) ──────────────────────────────────────
 export {
   ok,
   fail,
@@ -15,7 +16,7 @@ export {
   API_VERSION_HEADER,
   API_VERSION_VALUE,
   REQUEST_ID_HEADER,
-} from './shared/apiResponse';
+} from './apiResponse';
 export type {
   ApiResponse,
   ApiSuccessResponse,
@@ -24,47 +25,32 @@ export type {
   ErrorCode,
   ResponseMeta,
   PaginationMeta,
-} from './shared/apiResponse';
+} from './apiResponse';
 
-export { DomainError } from './shared/errors';
-export { logger } from './shared/logging';
-export type { LogLevel, LogContext } from './shared/logging';
+export { AuditService } from './auditService';
+export { CampaignService } from './campaignService';
+export { DunningService, dunningService } from './dunningService';
+
+// ── Administrator subscription console (#2199) ──────────────────────────────
 export {
-  generateKey,
-  generateEncryptionKey,
-  isPiiField,
-  getPiiFields,
-  encryptField,
-  decryptField,
-  generateBlindIndexToken,
-  generateBlindIndexTokens,
-  searchBlindIndex,
-  maskField,
-  maskObject,
-  reEncryptField,
-} from './shared/encryption';
+  SubscriptionConsoleService,
+  SubscriptionConsoleError,
+  InMemorySubscriptionConsoleStore,
+} from './admin/subscriptionConsole';
 export type {
-  Environment,
-  EncryptionKey,
-  EncryptedField,
-  BlindIndex,
-  DecryptedField,
-} from './shared/encryption';
-export { keyManager, KeyManager } from './shared/keyManager';
-export type { KeyRotationInfo } from './shared/keyManager';
-export { exportUserData, deleteUserData, anonymizeUserData, updateConsent } from './shared/gdpr';
-export type { UserConsent, ExportResult, DeletionResult, AnonymizationResult } from './shared/gdpr';
-export { piiAuditService, PiiAuditService } from './shared/piiAudit';
-export type { PiiAccessAction, PiiAccessRecord } from './shared/piiAudit';
-
-// ── Shared Services ───────────────────────────────────────────────────────────
-export { AuditService, auditService } from './shared/auditService';
-export { RateLimitingService, rateLimitingService } from './shared/rateLimitingService';
-export { MonitoringService, monitoringService } from './shared/monitoring';
-export { apiClient } from './shared/apiClient';
-
-// ── Upstream additions ────────────────────────────────────────────────────────
+  ManagedSubscription,
+  ManagedSubscriptionStatus,
+  SubscriptionConsoleFilter,
+  SubscriptionConsolePage,
+  SubscriptionConsoleSummary,
+  AuditRecord,
+  BulkActionResult,
+} from './admin/subscriptionConsole';
+export { registerSubscriptionConsoleRoutes } from './admin/subscriptionConsoleRouter';
 export { ExportService, exportService } from './exportService';
+export { PricingService } from './pricingService';
+export { OracleMonitorService, oracleMonitorService } from './oracleMonitorService';
+export { RateLimitingService, rateLimitingService } from './rateLimitingService';
 export type {
   AuditAction,
   AuditArchiveEntry,
@@ -78,57 +64,7 @@ export type {
   ComplianceAuditReport,
   ExportFormat,
   RetentionPolicy,
-} from './shared/auditTypes';
-export type {
-  TransactionStatus,
-  AlertSeverity,
-  AlertChannel,
-  TransactionEvent,
-  Metric,
-  Alert,
-  AlertRule,
-  AlertChannelConfig,
-  DashboardSnapshot,
-} from './shared/types';
-
-// ── Subscription Module ───────────────────────────────────────────────────────
-export {
-  SubscriptionEventStore,
-  subscriptionEventStore,
-} from './subscription/subscriptionEventStore';
-export type {
-  SubscriptionEvent,
-  SubscriptionEventPage,
-  SubscriptionEventQuery,
-  SubscriptionEventType,
-} from './subscription/subscriptionEventStore';
-export { ElasticsearchService, elasticsearchService } from './subscription/ElasticsearchService';
-export type {
-  SearchQuery,
-  SearchHit,
-  FacetResult,
-  SearchResult,
-  SearchAnalyticsEvent,
-} from './subscription/ElasticsearchService';
-export type { ISubscriptionEventStore, IElasticsearchService } from './subscription/interfaces';
-export { SubscriptionError } from './subscription/errors';
-
-// ── Billing Module ────────────────────────────────────────────────────────────
-export { MeteringService } from './billing/meteringService';
-export type { UsageMetric } from './billing/meteringService';
-export { PricingService } from './billing/pricingService';
-export type { PriceRecommendation, ABTestScenario, PricingContext } from './billing/pricingService';
-export { TaxService } from './billing/taxService';
-export { DunningService, dunningService } from './billing/dunningService';
-export { streamExport, reconcile } from './billing/accountingExportService';
-export type {
-  AccountingFormat,
-  TransactionType,
-  TransactionRecord,
-  ExportFilter,
-  StreamExportOptions,
-  ReconciliationResult,
-} from './billing/accountingExportService';
+} from './auditTypes';
 export type {
   TaxType,
   TaxJurisdiction,
@@ -144,21 +80,7 @@ export type {
   DigitalGoodsClass,
   DigitalGoodsTaxRule,
   TaxRemittanceReportRequest,
-} from './billing/taxTypes';
-export type {
-  IMeteringService,
-  IPricingService,
-  ITaxService,
-  IDunningService,
-  IAccountingExportService,
-} from './billing/interfaces';
-export { BillingError } from './billing/errors';
-
-// ── Notification Module ───────────────────────────────────────────────────────
-export { NotificationPreferenceService } from './notification/preferenceService';
-export type { NotificationPreferences } from './notification/preferenceService';
-export { AlertingService } from './notification/alerting';
-export type { AlertDispatcher } from './notification/alerting';
+} from './taxTypes';
 export {
   WebhookDeliveryService,
   webhookDeliveryService,
@@ -166,28 +88,16 @@ export {
   signWebhookPayload,
   verifyWebhookSignature,
   isWebhookEventAllowed,
-} from './notification/webhook';
-export type {
-  RegisterWebhookInput,
-  WebhookDeliveryResult,
-  WebhookEventInput,
-} from './notification/webhook';
-export { WebSocketServer, webSocketServer } from './notification/websocket';
-export type {
-  SubscriptionEventType as WSSubscriptionEventType,
-  SubscriptionEvent as WSSubscriptionEvent,
-  EventFilter as WSEventFilter,
-  ClientInfo as WSClientInfo,
-} from './notification/websocket';
-export type {
-  INotificationPreferenceService,
-  IAlertingService,
-  IWebhookDeliveryService,
-  IWebsocketService,
-} from './notification/interfaces';
-export { NotificationError } from './notification/errors';
-
-// ── Support Automation additions ──────────────────────────────────────────────
+} from './webhook';
+export type { RegisterWebhookInput, WebhookDeliveryResult, WebhookEventInput } from './webhook';
+export {
+  buildExternalPayload,
+  buildSupportTicket,
+  calculateSupportSla,
+  dedupeSupportTickets,
+  recordExternalSync,
+  recordSupportAction,
+} from './supportAutomation';
 export type {
   SupportActionRecord,
   SupportActionType,
@@ -197,57 +107,23 @@ export type {
   SupportTicketContext,
   SupportTicketRecord,
 } from './supportAutomation';
-
-// ── Analytics Module ──────────────────────────────────────────────────────────
-export { CampaignService } from './analytics/campaignService';
-export type {
-  Campaign,
-  CouponCode,
-  PromotionRule,
-  CampaignTargeting,
-  StackingConfig,
-  CampaignAnalytics,
-  CampaignOverlap,
-  CouponValidation,
-} from './analytics/campaignService';
 export {
-  generateComplianceReport,
-  formatComplianceReport,
-} from './analytics/complianceReport';
+  SubscriptionEventStore,
+  subscriptionEventStore,
+} from './subscriptionEventStore';
 export type {
-  ComplianceReport,
-  EncryptionStatus,
-  KeyManagementStatus,
-  PiiAccessSummary,
-  DataMaskingStatus,
-} from './analytics/complianceReport';
-export { DataPipelineService } from './analytics/dataPipeline';
-export { DataWarehouseService } from './analytics/dataWarehouse';
-export { PredictionService } from './analytics/predictionService';
-export type {
-  ChurnPrediction,
-  RiskFactor,
-  UserChurnData,
-  ForecastPoint,
-  RevenueObservation,
-} from './analytics/predictionService';
-export { RecommendationService } from './analytics/recommendationService';
-export type { Recommendation, RecommendationContext } from './analytics/recommendationService';
-export { RetentionService } from './analytics/retentionService';
-export { OracleMonitorService, oracleMonitorService } from './analytics/oracleMonitorService';
-export type {
-  IPredictionService,
-  IRecommendationService,
-  IComplianceReportService,
-  ICampaignService,
-} from './analytics/interfaces';
-export { AnalyticsError } from './analytics/errors';
+  SubscriptionEvent,
+  SubscriptionEventPage,
+  SubscriptionEventQuery,
+  SubscriptionEventType,
+} from './subscriptionEventStore';
 
-// ── Affiliate Module ──────────────────────────────────────────────────────────
-export { AffiliateService } from './affiliate/AffiliateService';
-export type { ReferralClick, AttributionEvent } from './affiliate/AffiliateService';
 
-export { SubscriptionCacheService } from './subscriptionCacheService';
+
+export {
+  SubscriptionCacheService,
+} from './subscriptionCacheService';
+
 export type {
   RedisClient,
   SubscriptionCacheConfig,
@@ -255,34 +131,6 @@ export type {
 } from './subscriptionCacheService';
 export { BatchChargeService } from './batchChargeService';
 export type { BatchChargeCandidate, BatchChargeOptions, BatchChargeResult } from './batchChargeService';
-
-// ── Plan metadata cache ───────────────────────────────────────────────────────
-export { bootstrapPlanCache, shutdownPlanCache } from '../subscription/bootstrap';
-export type { PlanCacheBootstrap, BootstrapPlanCacheOptions } from '../subscription/bootstrap';
-export { PlanCacheService } from '../subscription/domain/PlanCacheService';
-export type { PlanCacheConfig } from '../subscription/domain/PlanCacheService';
-export { PostgresPlanRepository, planMetadataToRow } from '../subscription/domain/PostgresPlanRepository';
-export { getPlanCacheService, setPlanCacheService } from '../subscription/planCacheRegistry';
-export { runPlanCacheWarming, cacheWarmingJob } from '../subscription/jobs/cacheWarming';
-export type { PlanMetadata, CreatePlanInput, UpdatePlanInput } from '../subscription/domain/types';
-export { createPlanController } from '../subscription/controller/planController';
-export { loadRedisConfig, redisConnectionUrl } from '../config/redis';
-export { createRedisClient, RedisCacheService, createNullRedisClient } from '../shared/cache';
-export { startServer } from '../server';
-export type { RunningServer, StartServerOptions } from '../server';
-
-// ── Idempotency (Issue #425) ─────────────────────────────────────────────────
-export {
-  IdempotencyService,
-  idempotencyService,
-  IdempotencyKeyCollisionError,
-  IdempotencyRequestInFlightError,
-  hashRequest,
-  generateIdempotencyKey,
-  IDEMPOTENCY_KEY_HEADER,
-} from './idempotencyService';
-export type { IdempotencyRecord, IdempotencyResult, IdempotencyStatus } from './idempotencyService';
-export { idempotencyMiddleware } from './idempotencyMiddleware';
 
 // ── Payment Timeout & Recovery (Issue #427) ─────────────────────────────────
 export {
@@ -341,30 +189,6 @@ export type {
   AccessCheckOptions,
 } from './accessControl';
 
-// ── DI Container ──────────────────────────────────────────────────────────────
-export { container, Container } from './container';
+// -- Merchant Module -----------------------------------------------------------
+export * from './merchant';
 
-// ── Locking — Advisory Lock Service (Issue #610) ───────────────────────────────
-export { AdvisoryLockService, advisoryLockService, LockingError, LockingErrorCode } from './shared/locking';
-export type { LockMetrics, LockConfig } from './shared/locking';
-export { BillingLockIntegration, billingLockIntegration } from './billing/lockIntegration';
-export { SubscriptionLockIntegration, subscriptionLockIntegration } from './subscription/lockIntegration';
-
-// ── Encryption — Column-Level Encryption (Issue #604) ─────────────────────────
-export { ColumnEncryptionService, KmsProvider, kmsProvider, VaultProvider, vaultProvider } from './shared/encryption';
-export type { EncryptedColumnValue, ColumnEncryptionConfig, IKmsProvider, KmsKey, EncryptedDek } from './shared/encryption';
-
-// ── Auth / API Key Rotation (Issue #603) ──────────────────────────────────────
-export { ApiKeyRotationService, apiKeyRotationService, RotationConfigController, rotationConfigController, CmkConfigController, cmkConfigController, KeyRotationCron, keyRotationCron, AuthError, AuthErrorCode } from './auth';
-export type { ApiKeyRecord, ApiKeyRotationPolicy, IApiKeyRotationService, CmkConfig } from './auth';
-
-// ── Payment Gateway Adapter Pattern (Issue #581) ───────────────────────────────
-export { PaymentRouter, paymentRouter, StripeAdapter, CircleAdapter, StellarAdapter, BasePaymentGateway, GatewayConfigController, gatewayConfigController, PaymentError, PaymentErrorCode } from './payment';
-export type { IPaymentGateway, IPaymentRouter, PaymentRequest, PaymentResult, RefundRequest, RefundResult, CustomerResult, PaymentMethodResult, PayoutRequest, PayoutResult, GatewayConfig } from './payment';
-
-// ── Notification — Rotation Email Template (Issue #603) ──────────────────────
-export { buildRotationEmailHtml, buildRotationEmailText } from './notification/rotationEmailTemplate';
-export type { RotationEmailData } from './notification/rotationEmailTemplate';
-
-// ── Monitoring — Lock Metrics (Issue #610) ────────────────────────────────────
-export { collectLockMetrics, lockMetricsExporter } from '../monitoring/lockMetrics';
