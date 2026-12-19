@@ -40,6 +40,13 @@ SubTrackr is a mobile application for managing recurring payments and subscripti
 - Social login support via Web3Auth
 - Real-time balance and transaction monitoring
 
+**Add-on Seats with Operator Override**
+
+- Purchase additional seats beyond your plan's included allowance
+- Operators can override seat caps with a full audit trail (operator ID, reason, timestamp)
+- Effective seat limit = plan seats + add-on seats + active override adjustment
+- Structured logging for every add-on and override change
+
 ## Architecture
 
 ```
