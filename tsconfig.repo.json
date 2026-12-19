@@ -13,7 +13,14 @@
     "packages/subscriptions/**/*.ts",
     "workers/src/jobs/iCal_feed/**/*.ts",
     "apps/web/components/team_invitation/**/*.ts",
-    "apps/mobile/src/features/pause_schedule.ts"
+    "apps/web/components/weekly_digest/**/*.ts",
+    "apps/mobile/src/features/pause_schedule.ts",
+    "apps/mobile/src/features/trial_window.ts",
+    "apps/mobile/src/screens/metered_event.ts",
+    "backend/src/routes/metered_event.ts",
+    "workers/src/jobs/iOS_widget_data/**/*.ts",
+    "workers/src/handlers/trial_window/**/*.ts",
+    "docs/adr/iOS_widget_data.ts"
   ],
   "exclude": ["**/__tests__/**", "**/*.test.ts"]
 }
