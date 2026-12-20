@@ -9,11 +9,18 @@
   "include": [
     "ml-service/app/**/*.ts",
     "backend/src/middleware/snooze_token/**/*.ts",
+    "backend/src/middleware/shared_workspace/**/*.ts",
+    "backend/src/services/duplicate_warning/**/*.ts",
     "backend/prisma/team_invitation.ts",
     "packages/subscriptions/**/*.ts",
+    "packages/pricing/trial_window.ts",
     "workers/src/jobs/iCal_feed/**/*.ts",
     "apps/web/components/team_invitation/**/*.ts",
-    "apps/mobile/src/features/pause_schedule.ts"
+    "apps/mobile/src/features/pause_schedule.ts",
+    "apps/mobile/src/features/shared_workspace.ts",
+    "apps/mobile/src/screens/device_trust_record/**/*.ts",
+    "scripts/duplicate_warning.ts",
+    "scripts/device_trust_record.ts"
   ],
   "exclude": ["**/__tests__/**", "**/*.test.ts"]
 }
