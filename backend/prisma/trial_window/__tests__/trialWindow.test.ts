@@ -8,7 +8,7 @@ import {
 const NOW = 1_700_000_000_000;
 const SECRET = 'trial-window-test-secret';
 
-function store(now = NOW) {
+function store(now: number | (() => number) = NOW) {
   return createTrialWindowStore({ secret: SECRET, now });
 }
 
@@ -88,9 +88,14 @@ describe('hardened trial window activation', () => {
   });
 
   it('rejects an expired grant and detects a mutated record', () => {
-    const late = store(NOW + 200_000);
-    const expired = late.issue(input(), { nonce: 'nonce-000000000007' });
-    expect(() => late.activate(expired)).toThrow(
+    let nowMs = NOW;
+    const timed = store(() => nowMs);
+    const expired = timed.issue(input(), {
+      nonce: 'nonce-000000000007',
+      ttlSeconds: 60,
+    });
+    nowMs += 200_000;
+    expect(() => timed.activate(expired)).toThrow(
       expect.objectContaining({ code: 'NONCE_EXPIRED' }),
     );
 

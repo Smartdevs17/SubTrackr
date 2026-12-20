@@ -7,7 +7,7 @@ import {
 const NOW = 1_700_000_000_000;
 const SECRET = 'export-step-up-test-secret';
 
-function store(now = NOW) {
+function store(now: number | (() => number) = NOW) {
   return createExportBundleAuditStore({ secret: SECRET, now });
 }
 
@@ -64,9 +64,14 @@ describe('export bundle step-up audit', () => {
   });
 
   it('rejects an expired proof and detects a mutated audit record', () => {
-    const late = store(NOW + 200_000);
-    const expired = late.issue(input(), { nonce: 'nonce-000000000005' });
-    expect(() => late.record(expired)).toThrow(
+    let nowMs = NOW;
+    const timed = store(() => nowMs);
+    const expired = timed.issue(input(), {
+      nonce: 'nonce-000000000005',
+      ttlSeconds: 60,
+    });
+    nowMs += 200_000;
+    expect(() => timed.record(expired)).toThrow(
       expect.objectContaining({ code: 'NONCE_EXPIRED' }),
     );
 

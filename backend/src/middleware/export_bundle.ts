@@ -161,7 +161,19 @@ export function createExportBundleStepUpMiddleware(
       return;
     }
 
-    const expectedUserId = options.userIdFromRequest?.(req) ?? options.expectedUserId;
+    const requestUserId = options.userIdFromRequest?.(req) ?? defaultUserIdFromRequest(req);
+    if (requestUserId && options.expectedUserId && requestUserId !== options.expectedUserId) {
+      metrics.rejected += 1;
+      emit(
+        { type: 'rejected', at: new Date().toISOString(), header, code: 'SUBJECT_MISMATCH' },
+        'SUBJECT_MISMATCH',
+      );
+      sendError(req, res, 403, 'The proof subject does not match the request', {
+        code: 'EXPORT_STEP_UP_FORBIDDEN',
+      });
+      return;
+    }
+    const expectedUserId = requestUserId ?? options.expectedUserId;
     if (!expectedUserId) {
       metrics.rejected += 1;
       emit(

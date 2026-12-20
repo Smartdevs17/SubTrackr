@@ -7,9 +7,8 @@
  * migration to Prisma can keep the same audit guarantees.
  */
 
+import { canonicalPayload, sha256Hex } from '../../../packages/subscriptions/ledger_entry';
 import {
-  canonicalPayload,
-  sha256Hex,
   TrialWindowError,
   TrialWindowGate,
   type SignedTrialWindow,

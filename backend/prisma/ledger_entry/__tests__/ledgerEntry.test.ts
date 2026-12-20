@@ -8,7 +8,7 @@ import {
 const NOW = 1_700_000_000_000;
 const SECRET = 'ledger-test-secret';
 
-function store(now = NOW) {
+function store(now: number | (() => number) = NOW) {
   return createLedgerEntryStore({ secret: SECRET, now });
 }
 
@@ -86,12 +86,14 @@ describe('signed ledger entry append', () => {
       expect.objectContaining({ code: 'STORE_CONFLICT' }),
     );
 
-    const late = store(NOW + 200_000);
-    const expired = late.issue(entry({ id: 'entry-2' }), {
+    let nowMs = NOW;
+    const timed = store(() => nowMs);
+    const expired = timed.issue(entry({ id: 'entry-2' }), {
       nonce: 'nonce-000000000007',
       ttlSeconds: 60,
     });
-    expect(() => late.append(expired)).toThrow(
+    nowMs += 200_000;
+    expect(() => timed.append(expired)).toThrow(
       expect.objectContaining({ code: 'NONCE_EXPIRED' }),
     );
   });
