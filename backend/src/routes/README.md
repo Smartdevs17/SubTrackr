@@ -80,3 +80,19 @@ lists, `paginateRows()` applies the same comparison and tie-breaking rules.
 `logger.warn/info/error` record invalid input, successful pages and failures.
 `onMetrics` receives one `AdminListMetricsEvent` per request with resource,
 outcome, direction, limit, item count, `hasMore` and duration in milliseconds.
+
+## Household bundle ceilings (issue #2507)
+
+`POST /household-bundle` is implemented in `household_bundle/index.ts`. It
+requires a single safe `Content-Length`, reads the stream under the same
+`maxBytes` ceiling (256 KiB by default), and validates the normalized bundle
+again after parsing. A mismatch between declared and received bytes is rejected,
+so a hostile client cannot pad or shrink the body to bypass the limit.
+
+The validator in `packages/subscriptions/household_bundle.ts` pins the owner,
+role, membership and currency rules and checks the canonical UTF-8 size. Failures
+use the canonical error envelope with codes such as
+`HOUSEHOLD_BUNDLE_LENGTH_REQUIRED`, `PAYLOAD_TOO_LARGE`,
+`HOUSEHOLD_BUNDLE_LENGTH_MISMATCH`, `HOUSEHOLD_BUNDLE_INVALID_JSON` and
+`HOUSEHOLD_BUNDLE_INVALID`. `logger`, `onEvent`, `onMetrics` and `getMetrics()`
+expose accept/reject outcomes, byte counts and issue codes.
