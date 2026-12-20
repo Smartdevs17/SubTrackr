@@ -12,6 +12,7 @@
     "backend/prisma/team_invitation.ts",
     "packages/subscriptions/**/*.ts",
     "workers/src/jobs/iCal_feed/**/*.ts",
+    "workers/src/jobs/year_in_review/**/*.ts",
     "apps/web/components/team_invitation/**/*.ts",
     "apps/mobile/src/features/pause_schedule.ts"
   ],
