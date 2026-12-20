@@ -12,6 +12,8 @@
     "backend/prisma/team_invitation.ts",
     "backend/prisma/ledger_entry/**/*.ts",
     "backend/prisma/trial_window/**/*.ts",
+    "backend/prisma/export_bundle/**/*.ts",
+    "backend/src/middleware/export_bundle.ts",
     "packages/categorization/**/*.ts",
     "packages/subscriptions/**/*.ts",
     "workers/src/jobs/iCal_feed/**/*.ts",
