@@ -20,6 +20,7 @@
     "packages/categorization/**/*.ts",
     "packages/pricing/renewal_notice.ts",
     "workers/src/jobs/iCal_feed/**/*.ts",
+    "workers/src/jobs/year_in_review/**/*.ts",
     "apps/web/components/team_invitation/**/*.ts",
     "apps/web/components/weekly_digest/**/*.ts",
     "apps/mobile/src/features/pause_schedule.ts",
