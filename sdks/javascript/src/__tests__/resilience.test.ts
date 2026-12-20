@@ -55,7 +55,9 @@ describe('withResilience', () => {
   });
 
   it('circuit opens after sustained failures and blocks further calls', async () => {
-    const fn = jest.fn(async () => { throw new Error('dead server'); });
+    const fn = jest.fn(async () => {
+      throw new Error('dead server');
+    });
 
     // Use a breaker with low threshold and short recovery
     const breaker = new CircuitBreaker({
@@ -122,7 +124,9 @@ describe('withResilience', () => {
   });
 
   it('circuit re-opens from HALF-OPEN on failure', async () => {
-    const fn = jest.fn(async () => { throw new Error('still down'); });
+    const fn = jest.fn(async () => {
+      throw new Error('still down');
+    });
 
     const breaker = new CircuitBreaker({
       failureThreshold: 2,
