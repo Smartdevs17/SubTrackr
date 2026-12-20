@@ -17,6 +17,10 @@
  *   /api/v1/webhooks/verify     — Incoming webhook signature verification demo
  */
 
+import express, { type Express } from 'express';
+import { Pool } from 'pg';
+import { loadDatabaseConfig } from '../config/database';
+import { createAccountRouter, enqueueRenewalReminderEmails } from '../account/accountRouter';
 import { randomBytes } from 'node:crypto';
 
 import express, { type Express, type Request, type Response } from 'express';
@@ -169,12 +173,18 @@ const MAX_JSON_BODY = '256kb';
 export interface CreateApiServerOptions {
   /** Optional middleware applied before cache headers (e.g. auth). */
   beforeCache?: express.RequestHandler[];
+  /** Enables authenticated account, subscription, and guest-link endpoints. */
+  accountPool?: Pool;
+  authTokenSecret?: string;
+  guestAccessRegionOrigins?: Record<string, string>;
+  publicApiOrigin?: string;
 }
 
 export function createApiServer(options: CreateApiServerOptions = {}): Express {
   const app = express();
 
   app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
 
   // ── Security headers (CSP + HSTS + framing) — #1769 ──────────────────────
   // Applied before all routes so every response carries the policy.
@@ -284,6 +294,17 @@ export function createApiServer(options: CreateApiServerOptions = {}): Express {
 
   // ── CDN-cached public routes ───────────────────────────────────────────────
   app.use(cacheHeadersMiddleware());
+  if (options.accountPool) {
+    app.use(
+      '/api/v1',
+      createAccountRouter({
+        pool: options.accountPool,
+        tokenSecret: options.authTokenSecret ?? '',
+        regionOrigins: options.guestAccessRegionOrigins,
+        publicOrigin: options.publicApiOrigin,
+      })
+    );
+  }
   app.use(createPublicApiRouter());
   app.use(createSubscriptionOpsRouter());
   app.use('/api/v1/search', createSearchRouter());
@@ -549,7 +570,26 @@ export function createApiServer(options: CreateApiServerOptions = {}): Express {
 }
 
 export function startApiServer(port: number = Number(process.env.PORT ?? 3000)): Express {
-  const app = createApiServer();
+  const regionOrigins = process.env.GUEST_ACCESS_REGION_ORIGINS
+    ? (JSON.parse(process.env.GUEST_ACCESS_REGION_ORIGINS) as Record<string, string>)
+    : undefined;
+  const pool = new Pool(loadDatabaseConfig().primary);
+  const app = createApiServer({
+    accountPool: pool,
+    authTokenSecret: process.env.AUTH_TOKEN_SECRET ?? '',
+    guestAccessRegionOrigins: regionOrigins,
+    publicApiOrigin: process.env.GUEST_ACCESS_PUBLIC_ORIGIN,
+  });
+  if ((process.env.AUTH_TOKEN_SECRET ?? '').length >= 32) {
+    const enqueueReminders = () => {
+      void enqueueRenewalReminderEmails(pool).catch((error: unknown) => {
+        console.error('[renewal-reminders] Failed to enqueue email reminders:', error);
+      });
+    };
+    enqueueReminders();
+    const reminderTimer = setInterval(enqueueReminders, 15 * 60 * 1000);
+    reminderTimer.unref();
+  }
   app.listen(port, () => {
     // eslint-disable-next-line no-console
     console.log(`SubTrackr API listening on port ${port}`);

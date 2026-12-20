@@ -26,6 +26,9 @@ import { CreditPaymentMethod } from '../types/credit';
 import { useGroupStore } from '../store/groupStore';
 import { shareSubscriptionLink } from '../utils/shareLink';
 import { validateSubscriptionId } from '../utils/deepLinkValidator';
+import { accountService } from '../services/accountService';
+import { useAuthStore } from '../store/authStore';
+import { useInvoiceStore } from '../store/invoiceStore';
 import { BiometricGateError, sensitiveActionGuard } from '../services/auth/sensitiveActionGuard';
 
 // Components
@@ -81,6 +84,8 @@ const SubscriptionDetailScreen: React.FC = () => {
     useSubscriptionStore();
   const { groups } = useGroupStore();
   const { preferredCurrency, exchangeRates } = useSettingsStore();
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const region = useInvoiceStore((state) => state.config.defaultRegion);
   const { user } = useUserStore();
   const invoices = useInvoiceStore((state) => state.invoices);
   const rates = exchangeRates?.rates || {};
@@ -103,6 +108,9 @@ const SubscriptionDetailScreen: React.FC = () => {
   );
 
   const [loading, setLoading] = useState(!subscription);
+  const [guestLinks, setGuestLinks] = useState<
+    Array<{ id: string; expiresAt: string; revokedAt: string | null }>
+  >([]);
 
   const { refreshing, refresh } = useRefresh();
 
@@ -118,12 +126,86 @@ const SubscriptionDetailScreen: React.FC = () => {
     }
   }, [subscription]);
 
+  const refreshGuestLinks = useCallback(async () => {
+    if (!subscription || !isAuthenticated) {
+      setGuestLinks([]);
+      return;
+    }
+    try {
+      const links = await accountService.listGuestLinks(subscription.id);
+      setGuestLinks(
+        links.map(({ id: linkId, expiresAt, revokedAt }) => ({
+          id: linkId,
+          expiresAt,
+          revokedAt,
+        }))
+      );
+    } catch (error) {
+      Alert.alert(
+        'Guest links unavailable',
+        error instanceof Error ? error.message : 'Could not load guest links.'
+      );
+    }
+  }, [isAuthenticated, subscription]);
+
+  useEffect(() => {
+    void refreshGuestLinks();
+  }, [refreshGuestLinks]);
+
   useEffect(() => {
     setCreditExpiryDays(String(creditAccount.policy.expirationDays));
   }, [creditAccount.policy.expirationDays]);
   const handleEdit = useCallback(() => {
     navigation.navigate('EditSubscription', { id: subscription.id });
   }, [subscription, navigation]);
+
+  const handleShare = useCallback(async () => {
+    if (!subscription) return;
+    try {
+      await Share.share({
+        message: `Check out my subscription to ${subscription.name} on SubTrackr!`,
+      });
+    } catch (error) {
+      console.error('Error sharing:', error);
+    }
+  }, [subscription]);
+
+  const handleCreateGuestLink = useCallback(async () => {
+    if (!subscription) return;
+    if (!isAuthenticated) {
+      Alert.alert('Sign in required', 'Sign in to create a revocable guest link.');
+      return;
+    }
+    try {
+      const link = await accountService.createGuestLink(subscription.id, region);
+      await Share.share({
+        message: `Read-only access to ${subscription.name} on SubTrackr (expires ${new Date(
+          link.expiresAt
+        ).toLocaleDateString()}): ${link.url}`,
+      });
+      await refreshGuestLinks();
+    } catch (error) {
+      Alert.alert(
+        'Could not create guest link',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    }
+  }, [isAuthenticated, refreshGuestLinks, region, subscription]);
+
+  const handleRevokeGuestLink = useCallback(
+    async (linkId: string) => {
+      try {
+        await accountService.revokeGuestLink(linkId);
+        await refreshGuestLinks();
+      } catch (error) {
+        Alert.alert(
+          'Could not revoke guest link',
+          error instanceof Error ? error.message : 'Please try again.'
+        );
+      }
+    },
+    [refreshGuestLinks]
+  );
 
   const handlePauseResume = useCallback(async () => {
     if (!subscription) return;
@@ -745,6 +827,30 @@ const SubscriptionDetailScreen: React.FC = () => {
               style={styles.actionButton}
             />
 
+            <Button
+              title="Create read-only guest link"
+              onPress={handleCreateGuestLink}
+              variant="outline"
+              style={styles.actionButton}
+            />
+            {guestLinks
+              .filter(
+                (link) => !link.revokedAt && new Date(link.expiresAt).getTime() > Date.now()
+              )
+              .map((link) => (
+                <View key={link.id} style={styles.guestLinkRow}>
+                  <Text style={styles.guestLinkExpiry}>
+                    Guest link expires {new Date(link.expiresAt).toLocaleDateString()}
+                  </Text>
+                  <Button
+                    title="Revoke"
+                    onPress={() => handleRevokeGuestLink(link.id)}
+                    variant="danger"
+                    size="small"
+                  />
+                </View>
+              ))}
+
             {subscription.isCryptoEnabled && (
               <Button
                 title="Crypto Payment"
@@ -1237,6 +1343,17 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     marginBottom: spacing.sm,
+  },
+  guestLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.sm,
+  },
+  guestLinkExpiry: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    flex: 1,
   },
   cancelButton: {
     marginTop: spacing.md,
