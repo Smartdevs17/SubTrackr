@@ -11,6 +11,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { canonicalJson, sha256Hex } from '../../ml-service/app/canonical_json';
 
+export { sha256Hex };
+
 export const LEDGER_ENTRY_VERSION = 1;
 export const LEDGER_ENTRY_SCOPE = 'ledger:write';
 export const LEDGER_NONCE_HEADER = 'x-ledger-nonce';

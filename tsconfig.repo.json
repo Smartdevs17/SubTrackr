@@ -11,6 +11,8 @@
     "backend/src/middleware/snooze_token/**/*.ts",
     "backend/prisma/team_invitation.ts",
     "backend/prisma/ledger_entry/**/*.ts",
+    "backend/prisma/trial_window/**/*.ts",
+    "packages/categorization/**/*.ts",
     "packages/subscriptions/**/*.ts",
     "workers/src/jobs/iCal_feed/**/*.ts",
     "apps/web/components/team_invitation/**/*.ts",
