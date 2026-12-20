@@ -59,7 +59,7 @@ describe('PaymentRetryWriteCoalescer', () => {
     expect(coalescer.enqueue(makeIntent({ attempt: 1 })).coalesced).toBe(false);
     expect(
       coalescer.enqueue(makeIntent({ attempt: 2, status: 'succeeded', nextRetryAtMs: null }))
-        .coalesced,
+        .coalesced
     ).toBe(true);
 
     const flushed = await coalescer.flush();
@@ -153,7 +153,7 @@ describe('PaymentRetryWriteCoalescer', () => {
     coalescer.enqueue(makeIntent({ subscriptionId: 'sub-4', invoiceId: 'inv-4' }));
 
     expect(() =>
-      coalescer.enqueue(makeIntent({ subscriptionId: 'sub-5', invoiceId: 'inv-5' })),
+      coalescer.enqueue(makeIntent({ subscriptionId: 'sub-5', invoiceId: 'inv-5' }))
     ).toThrow(PaymentRetryQueueFullError);
     expect(coalescer.getStats().rejectedWrites).toBe(1);
     coalescer.dispose();

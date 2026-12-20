@@ -69,14 +69,14 @@ describe('schema-aware duplicate warning encoding', () => {
     ]);
 
     expect(() =>
-      decodeDuplicateWarningBatch({ ...encoded, schemaHash: '0'.repeat(64) }),
+      decodeDuplicateWarningBatch({ ...encoded, schemaHash: '0'.repeat(64) })
     ).toThrow(DuplicateWarningSchemaError);
 
     expect(() =>
       decodeDuplicateWarningBatch({
         ...encoded,
         rows: [[99, 'sub-1', 'sub-2', 0, 0, 0, 1599, 9800, 2, 0, NOW]],
-      }),
+      })
     ).toThrow(DuplicateWarningSchemaError);
   });
 });
@@ -87,10 +87,15 @@ describe('detectDuplicateWarningsBatch and worker handler', () => {
       [
         makeCandidate({ subscriptionId: 'sub-2', merchant: 'Netflix', amountCents: 1599 }),
         makeCandidate({ subscriptionId: 'sub-1', merchant: 'netflix.com', amountCents: 1599 }),
-        makeCandidate({ subscriptionId: 'sub-3', merchant: 'Netflix', currency: 'EUR', amountCents: 1599 }),
+        makeCandidate({
+          subscriptionId: 'sub-3',
+          merchant: 'Netflix',
+          currency: 'EUR',
+          amountCents: 1599,
+        }),
         makeCandidate({ subscriptionId: 'sub-4', merchant: 'Hulu', amountCents: 999 }),
       ],
-      { nowMs: NOW },
+      { nowMs: NOW }
     );
 
     expect(result.warnings).toHaveLength(1);
@@ -107,11 +112,8 @@ describe('detectDuplicateWarningsBatch and worker handler', () => {
 
   it('processes pre-encoded batches, deduplicates warnings, and emits observability', async () => {
     const detected = detectDuplicateWarningsBatch(
-      [
-        makeCandidate({ subscriptionId: 'sub-1' }),
-        makeCandidate({ subscriptionId: 'sub-2' }),
-      ],
-      { nowMs: NOW },
+      [makeCandidate({ subscriptionId: 'sub-1' }), makeCandidate({ subscriptionId: 'sub-2' })],
+      { nowMs: NOW }
     );
 
     const context = createDuplicateWarningContext();
@@ -133,12 +135,12 @@ describe('detectDuplicateWarningsBatch and worker handler', () => {
             return { end: () => undefined };
           },
         },
-      },
+      }
     );
 
     const second = await handleDuplicateWarningBatch(
       { jobId: 'job-2', encodedBatch: detected.encoded },
-      { context },
+      { context }
     );
 
     expect(first.emitted).toBe(1);
@@ -193,7 +195,7 @@ describe('detectDuplicateWarningsBatch and worker handler', () => {
             throw new Error('notification queue timeout');
           }
         },
-      },
+      }
     );
 
     expect(result.failed).toBe(1);
@@ -204,7 +206,7 @@ describe('detectDuplicateWarningsBatch and worker handler', () => {
       handleDuplicateWarningBatch({
         jobId: 'job-bad-schema',
         encodedBatch: { ...encodedBatch, schemaHash: 'bad-hash' },
-      }),
+      })
     ).rejects.toThrow(DuplicateWarningSchemaError);
   });
 });

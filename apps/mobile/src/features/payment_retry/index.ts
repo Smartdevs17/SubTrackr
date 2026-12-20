@@ -42,7 +42,7 @@ export interface MobilePaymentRetryObservability extends PaymentRetryObservabili
 }
 
 export type CoalescedBatchTransport = (
-  batch: CompactPaymentRetryWrite[],
+  batch: CompactPaymentRetryWrite[]
 ) => Promise<void> | void;
 
 export interface PaymentRetryCoalescerOptions extends MobilePaymentRetryObservability {
@@ -134,7 +134,7 @@ export class PaymentRetryWriteCoalescer {
     this.maxBatchSize = Math.max(1, Math.floor(options.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE));
     this.maxPendingWrites = Math.max(
       this.maxBatchSize,
-      Math.floor(options.maxPendingWrites ?? DEFAULT_MAX_PENDING_WRITES),
+      Math.floor(options.maxPendingWrites ?? DEFAULT_MAX_PENDING_WRITES)
     );
     this.flushIntervalMs = Math.max(0, Math.floor(options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS));
     this.maxFlushRetries = Math.max(0, Math.floor(options.maxFlushRetries ?? DEFAULT_MAX_FLUSH_RETRIES));
@@ -282,7 +282,7 @@ export class PaymentRetryWriteCoalescer {
         currency: entry.record.currency ?? undefined,
         nextRetryAtMs: entry.record.nextRetryAtMs ?? undefined,
         updatedAtMs: entry.record.updatedAtMs,
-      }),
+      })
     );
 
     const payloadBytes = Buffer.byteLength(JSON.stringify(compactBatch), 'utf8');

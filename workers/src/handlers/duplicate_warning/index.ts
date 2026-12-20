@@ -31,7 +31,7 @@ export interface DuplicateWarningObservability {
   tracer?: {
     startSpan: (
       name: string,
-      attributes?: Record<string, unknown>,
+      attributes?: Record<string, unknown>
     ) => { end: (attributes?: Record<string, unknown>) => void };
   };
 }
@@ -86,7 +86,7 @@ export function duplicateWarningKey(warning: DuplicateWarning): string {
 
 export async function handleDuplicateWarningBatch(
   job: DuplicateWarningBatchJob,
-  deps: DuplicateWarningBatchDeps = {},
+  deps: DuplicateWarningBatchDeps = {}
 ): Promise<DuplicateWarningBatchResult> {
   const startedAt = Date.now();
   const context = deps.context ?? createDuplicateWarningContext();
