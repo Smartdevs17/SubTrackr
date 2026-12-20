@@ -9,11 +9,17 @@
   "include": [
     "ml-service/app/**/*.ts",
     "backend/src/middleware/snooze_token/**/*.ts",
+    "backend/src/middleware/household_member_role/**/*.ts",
+    "backend/src/services/household_member_role.ts",
     "backend/prisma/team_invitation.ts",
     "packages/subscriptions/**/*.ts",
+    "packages/categorization/**/*.ts",
     "workers/src/jobs/iCal_feed/**/*.ts",
     "apps/web/components/team_invitation/**/*.ts",
-    "apps/mobile/src/features/pause_schedule.ts"
+    "apps/mobile/src/features/pause_schedule.ts",
+    "apps/mobile/src/features/weekly_digest.ts",
+    "apps/mobile/src/features/spend_trend_alert/**/*.ts",
+    "apps/mobile/src/screens/spend_trend_alert.ts"
   ],
   "exclude": ["**/__tests__/**", "**/*.test.ts"]
 }

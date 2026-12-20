@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 PKG_MANAGER ?= $(shell command -v pnpm >/dev/null 2>&1 && echo pnpm || echo npm)
 
-.PHONY: help dev test lint check typecheck typecheck-repo test-backend snooze-token-test snooze-token-verify snooze-token-check ical-feed-test team-invitation-test pause-schedule-test issue-scope-check payment-retry-test import-wizard-test export-bundle-test calendar-sync-test dev-import-wizard dev-export-bundle
+.PHONY: help dev test lint check typecheck typecheck-repo test-backend snooze-token-test snooze-token-verify snooze-token-check ical-feed-test team-invitation-test pause-schedule-test weekly-digest-test migration-preview-test household-member-role-test spend-trend-alert-test issue-scope-check payment-retry-test import-wizard-test export-bundle-test calendar-sync-test dev-import-wizard dev-export-bundle
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | sort
@@ -46,9 +46,24 @@ team-invitation-test: ## Run team invitation unit tests
 
 pause-schedule-test: ## Run pause schedule unit tests
 	npx jest --testMatch '**/ml-service/app/pause_schedule/__tests__/**/*.test.ts' --runInBand
-	npx jest --testMatch '**/apps/mobile/src/features/__tests__/**/*.test.ts' --runInBand
+	npx jest --testMatch '**/apps/mobile/src/features/__tests__/pause_schedule.test.ts' --runInBand
 
-issue-scope-check: typecheck-repo snooze-token-test ical-feed-test team-invitation-test pause-schedule-test ## Type-check and test all issue scope paths
+weekly-digest-test: ## Run weekly digest ceiling unit tests (#2495)
+	npx jest --config jest.backend.config.js --testMatch '**/ml-service/app/weekly_digest/__tests__/**/*.test.ts' --runInBand
+	npx jest --testMatch '**/apps/mobile/src/features/__tests__/weekly_digest.test.ts' --runInBand
+
+migration-preview-test: ## Run migration preview scoped token tests (#2496)
+	npx jest --config jest.backend.config.js --testMatch '**/packages/categorization/__tests__/**/*.test.ts' --runInBand
+
+household-member-role-test: ## Run household member role + abuse intake tests (#2497)
+	npx jest --config jest.backend.config.js --testMatch '**/backend/src/services/__tests__/household_member_role.test.ts' --runInBand
+	npx jest --config jest.backend.config.js --testMatch '**/backend/src/middleware/household_member_role/__tests__/**/*.test.ts' --runInBand
+
+spend-trend-alert-test: ## Run spend-trend signed intent tests (#2501)
+	npx jest --testMatch '**/apps/mobile/src/features/spend_trend_alert/__tests__/**/*.test.ts' --runInBand
+	npx jest --testMatch '**/apps/mobile/src/screens/spend_trend_alert.test.ts' --runInBand
+
+issue-scope-check: typecheck-repo snooze-token-test ical-feed-test team-invitation-test pause-schedule-test weekly-digest-test migration-preview-test household-member-role-test spend-trend-alert-test ## Type-check and test all issue scope paths
 
 payment-retry-test: ## Run payment retry unit tests
 	npx jest --config jest.backend.config.js --testPathPattern=backend/src/services/payment_retry/__tests__/paymentRetry.test.ts --runInBand
