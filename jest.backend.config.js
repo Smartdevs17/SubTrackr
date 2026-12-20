@@ -1,4 +1,4 @@
-/** Minimal Jest config for running backend-only TypeScript tests without Expo. */
+﻿/** Minimal Jest config for running backend-only TypeScript tests without Expo. */
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
@@ -14,11 +14,22 @@ module.exports = {
     '**/developer-portal/__tests__/**/*.test.ts',
     '**/packages/ui/**/__tests__/**/*.test.ts',
     '**/packages/flags/**/__tests__/**/*.test.ts',
+    '**/packages/subscriptions/**/__tests__/**/*.test.ts',
+    '**/packages/pricing/**/__tests__/**/*.test.ts',
+    '**/packages/categorization/**/__tests__/**/*.test.ts',
+    '**/ml-service/app/**/__tests__/**/*.test.ts',
+    '**/workers/src/jobs/__tests__/**/*.test.ts',
+    '**/packages/categorization/**/__tests__/**/*.test.ts',
     '**/shared/types/__tests__/**/*.test.ts',
     '**/shared/errors/__tests__/**/*.test.ts',
     '**/scripts/__tests__/**/*.test.ts',
     '**/src/services/__tests__/usageMeteringClient.test.ts',
     '**/src/services/__tests__/multiProviderBillingClient.test.ts',
+    '**/workers/src/jobs/iOS_widget_data/__tests__/**/*.test.ts',
+    '**/workers/src/handlers/trial_window/__tests__/**/*.test.ts',
+    '**/apps/web/components/weekly_digest/__tests__/**/*.test.ts',
+    '**/apps/mobile/src/features/__tests__/**/*.test.ts',
+    '**/apps/mobile/src/screens/**/*.test.ts',
   ],
   transform: {
     '^.+\\.tsx?$': [

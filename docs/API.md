@@ -2,6 +2,37 @@
 
 SubTrackr exposes its backend logic through a **Soroban smart contract** on the Stellar network and **client-side service layers** in TypeScript. This document covers every public function, data structure, and error code.
 
+## Account, subscription, and guest-link API
+
+The optional account API is mounted at `/api/v1` by the backend server. Apply
+`backend/migrations/005_accounts_guest_access.sql` before enabling it. Set
+`AUTH_TOKEN_SECRET` to a randomly generated secret with at least 32 characters.
+Registration also requires `SENDGRID_API_KEY` and `SENDGRID_FROM_EMAIL`; accounts
+must verify their email before signing in or enabling renewal emails.
+
+| Method | Path | Purpose |
+| ------ | ---- | ------- |
+| `POST` | `/api/v1/auth/register` | Create an account and send an email verification code |
+| `POST` | `/api/v1/auth/verify-email` | Verify an account using the emailed code |
+| `POST` | `/api/v1/auth/resend-verification` | Resend an account verification code |
+| `POST` | `/api/v1/auth/login` | Sign in and receive a 12-hour bearer token |
+| `GET` | `/api/v1/account/me` | Read the authenticated account |
+| `GET` / `PUT` | `/api/v1/account/subscriptions` | Read or sync the authenticated account's subscriptions |
+| `POST` | `/api/v1/account/subscriptions/:id/adjustment-preview` | Calculate a tracking-only prorated adjustment estimate |
+| `PATCH` | `/api/v1/account/preferences` | Set account region and renewal-email opt-in |
+| `POST` / `GET` | `/api/v1/account/guest-links` | Create or list expiring guest links |
+| `DELETE` | `/api/v1/account/guest-links/:id` | Revoke an owned guest link |
+| `GET` | `/api/v1/guest-links/:token` | Read a limited subscription summary through a guest link |
+
+Authenticated routes require `Authorization: Bearer <token>`. Guest-link tokens
+are random, stored only as SHA-256 hashes, expire after seven days, and can be
+revoked by their owner. Configure `GUEST_ACCESS_PUBLIC_ORIGIN` and optionally
+`GUEST_ACCESS_REGION_ORIGINS` as a JSON map of region codes to HTTPS API origins.
+`PUT /api/v1/account/subscriptions` replaces the account's full subscription
+snapshot; omitted subscriptions and their guest links are removed.
+Renewal emails are queued for opted-in, verified accounts and retried on provider
+failure; local device renewal notifications remain the fallback.
+
 ## Table of Contents
 
 - [Smart Contract API](#smart-contract-api)

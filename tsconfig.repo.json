@@ -1,0 +1,35 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2022", "dom"],
+    "types": ["node"],
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "ml-service/app/**/*.ts",
+    "backend/src/middleware/snooze_token/**/*.ts",
+    "backend/prisma/team_invitation.ts",
+    "backend/prisma/ledger_entry/**/*.ts",
+    "backend/prisma/trial_window/**/*.ts",
+    "backend/prisma/export_bundle/**/*.ts",
+    "backend/src/middleware/export_bundle.ts",
+    "backend/src/routes/household_bundle/**/*.ts",
+    "packages/categorization/**/*.ts",
+    "packages/subscriptions/**/*.ts",
+    "packages/categorization/**/*.ts",
+    "packages/pricing/renewal_notice.ts",
+    "workers/src/jobs/iCal_feed/**/*.ts",
+    "workers/src/jobs/year_in_review/**/*.ts",
+    "apps/web/components/team_invitation/**/*.ts",
+    "apps/web/components/weekly_digest/**/*.ts",
+    "apps/mobile/src/features/pause_schedule.ts",
+    "apps/mobile/src/features/trial_window.ts",
+    "apps/mobile/src/screens/metered_event.ts",
+    "backend/src/routes/metered_event.ts",
+    "workers/src/jobs/iOS_widget_data/**/*.ts",
+    "workers/src/handlers/trial_window/**/*.ts",
+    "docs/adr/iOS_widget_data.ts"
+  ],
+  "exclude": ["**/__tests__/**", "**/*.test.ts"]
+}

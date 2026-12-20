@@ -1,15 +1,18 @@
 import React, { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Button } from '../components/common/Button';
 import { Card } from '../components/common/Card';
 import { ListScreen } from '../components/common/ScreenTemplates';
 import { useGroupStore } from '../store';
 import { SubscriptionGroup } from '../types/group';
+import { FeatureId } from '../types/feature';
+import { useFeatureAccess } from '../hooks/useFeatureAccess';
 import { colors, spacing, typography } from '../utils/constants';
 
 const OWNER_ADDRESS = 'owner@example.com';
 
 const GroupManagementScreen: React.FC = () => {
+  const householdAccess = useFeatureAccess(FeatureId.HOUSEHOLD_BUNDLE);
   const { groups, createGroup, inviteMember, chargeGroup, getAnalytics, error } = useGroupStore();
 
   const sortedGroups = useMemo(
@@ -28,6 +31,25 @@ const GroupManagementScreen: React.FC = () => {
       },
     });
   };
+
+  if (householdAccess.loading) {
+    return (
+      <View style={styles.lockedContainer}>
+        <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
+
+  if (!householdAccess.hasAccess) {
+    return (
+      <View style={styles.lockedContainer}>
+        <Text style={styles.lockedTitle}>Household bundles are unavailable</Text>
+        <Text style={styles.lockedMessage}>
+          {householdAccess.reason ?? 'This feature is currently disabled.'}
+        </Text>
+      </View>
+    );
+  }
 
   const renderGroup = (group: SubscriptionGroup) => {
     const analytics = getAnalytics(group.groupId);
@@ -77,6 +99,24 @@ const GroupManagementScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  lockedContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xl,
+    backgroundColor: colors.background,
+  },
+  lockedTitle: {
+    ...typography.h3,
+    color: colors.text,
+    textAlign: 'center',
+    marginBottom: spacing.sm,
+  },
+  lockedMessage: {
+    ...typography.body2,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
   card: {
     marginBottom: spacing.md,
   },

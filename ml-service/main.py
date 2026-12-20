@@ -82,6 +82,9 @@ class StructuredLogger:
     def warning(self, message: str, **extra: Any) -> None:
         self._emit("warning", message, **extra)
 
+from routers import churn, recommendations, pricing, health
+from app.shared_workspace.router import router as shared_workspace_router
+from model_registry import ModelRegistry
     def error(self, message: str, **extra: Any) -> None:
         self._emit("error", message, **extra)
 
@@ -159,6 +162,11 @@ async def correlation_id_middleware(request: Request, call_next: Any) -> Respons
     return response
 
 
+app.include_router(health.router)
+app.include_router(churn.router, prefix="/v1/churn")
+app.include_router(recommendations.router, prefix="/v1/recommendations")
+app.include_router(pricing.router, prefix="/v1/pricing")
+app.include_router(shared_workspace_router)
 # ──────────────────────────────────────────────────────────────────────────────
 # Pydantic request/response models
 # ──────────────────────────────────────────────────────────────────────────────

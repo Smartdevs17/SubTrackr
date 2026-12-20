@@ -1,4 +1,8 @@
-import { CalendarSyncService, type RemoteChange } from '../domain/CalendarSyncService';
+import {
+  CalendarExportTooLargeError,
+  CalendarSyncService,
+  type RemoteChange,
+} from '../domain/CalendarSyncService';
 import type {
   CalendarConnection,
   CalendarEvent,
@@ -212,6 +216,9 @@ export function createCalendarSyncController(deps: {
         const ics = syncService.generateICS(connectionId);
         return { success: true, data: { ics } };
       } catch (err) {
+        if (err instanceof CalendarExportTooLargeError) {
+          return { success: false, error: err.message, status: 413 };
+        }
         return { success: false, error: (err as Error).message, status: 400 };
       }
     },
