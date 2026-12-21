@@ -42,6 +42,8 @@ jest.mock('@react-native-async-storage/async-storage', () => {
   };
 });
 
+jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+
 jest.mock('expo-notifications', () => ({
   PermissionStatus: { GRANTED: 'granted', DENIED: 'denied' },
   AndroidImportance: { HIGH: 4 },
@@ -157,6 +159,17 @@ describe('channel resolution', () => {
       preferences.types.charge_failed.channels[channel] = false;
     });
     expect(resolveChannels(preferences, 'charge_failed')).toEqual(['push']);
+  });
+
+  it('isolates cached results and refreshes them when preference inputs change', () => {
+    const preferences = store().preferences;
+    const expected = resolveChannels(preferences, 'renewal_reminder');
+    resolveChannels(preferences, 'renewal_reminder').pop();
+
+    expect(resolveChannels(preferences, 'renewal_reminder')).toEqual(expected);
+
+    preferences.types.renewal_reminder.channels.push = false;
+    expect(resolveChannels(preferences, 'renewal_reminder')).not.toContain('push');
   });
 });
 

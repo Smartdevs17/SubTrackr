@@ -157,6 +157,18 @@ export { prefetchedModules };
 //
 // The import must resolve to a module whose default export (or named export
 // matching `exportName`) is a React component (the stack navigator function).
+// ─── Route-level dynamic stack loading (issue #2212) ─────────────────────────
+//
+// Unlike lazyScreen (which lazy-loads individual screen components), lazyStack
+// lazy-loads an entire navigator stack. This keeps the initial JS bundle lean:
+// only the HomeTab stack loads at startup; every other stack is fetched on
+// first navigation to its tab, or prefetched after the first frame.
+//
+// Usage:
+//   const SettingsStack = lazyStack(
+//     () => import('./modules/SettingsStack').then(m => ({ default: m.SettingsStack })),
+//     { displayName: 'LazyStack(Settings)' }
+//   );
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function lazyStack<T extends React.ComponentType<any>>(

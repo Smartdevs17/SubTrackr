@@ -75,6 +75,11 @@ export class ApiClient {
     );
     this.tracer = options.tracer ?? mobileTracer;
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.defaultHeaders = {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      ...options.defaultHeaders,
+    };
     this.defaultHeaders = { 'Content-Type': 'application/json', ...options.defaultHeaders };
     this.circuitBreaker = new CircuitBreaker({
       name: 'frontend-api-client',
@@ -184,6 +189,14 @@ export class ApiClient {
     options: Omit<ApiRequestOptions, 'method'> = {}
   ): Promise<ApiResponse<T>> {
     return this.request<T>(path, { ...options, method: 'POST', body });
+  }
+
+  put<T>(
+    path: string,
+    body?: unknown,
+    options: Omit<ApiRequestOptions, 'method'> = {}
+  ): Promise<ApiResponse<T>> {
+    return this.request<T>(path, { ...options, method: 'PUT', body });
   }
 }
 

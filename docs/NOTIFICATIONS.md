@@ -79,6 +79,12 @@ type is required.
 3. If a required type somehow has every channel disabled, its first default
    channel is used as a guaranteed route.
 
+Resolved channels are memoized per notification type and its routing inputs.
+Changing one type's channels, fallback order, mute state, category opt-in, or
+minimum priority refreshes only that type's cached result; unrelated preference
+updates can reuse existing results. The derived cache is bounded by the fixed
+notification-type set and is not persisted.
+
 ## Multi-channel delivery
 
 ```ts

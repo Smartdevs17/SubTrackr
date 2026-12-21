@@ -272,6 +272,7 @@ describe('Lazy Loading Utilities & Error Boundaries', () => {
 
 
 // ─── lazyStack — route-level dynamic stack loading (issue #2212) ───────────────
+// ─── lazyStack — route-level dynamic stack loading (issue #2212) ─────────────
 
 describe('lazyStack', () => {
   const StackComponent = () => <Text testID="stack-component">Stack Loaded</Text>;
@@ -306,6 +307,7 @@ describe('lazyStack', () => {
     const importFn = jest
       .fn()
       .mockResolvedValue({ WalletStack: StackComponent });
+    const importFn = jest.fn().mockResolvedValue({ WalletStack: StackComponent });
     const LazyWalletStack = lazyStack(importFn, {
       exportName: 'WalletStack',
       displayName: 'LazyStack(Wallet)',
@@ -315,6 +317,7 @@ describe('lazyStack', () => {
 
   it('renders with a Suspense fallback while loading (shows loading indicator)', () => {
     // The wrapped component is lazy — rendering it synchronously shows the fallback.
+  it('renders with a Suspense fallback while the import resolves', () => {
     let resolveFn!: (v: { default: typeof StackComponent }) => void;
     const neverSettles = new Promise<{ default: typeof StackComponent }>(
       (resolve) => { resolveFn = resolve; }
@@ -323,6 +326,7 @@ describe('lazyStack', () => {
     const { getByTestId } = render(<LazyNeverStack />);
     expect(getByTestId('lazy-loading-fallback')).toBeTruthy();
     // Clean up — resolve the promise so there are no dangling async operations.
+    // Resolve to avoid dangling async operations in the test runner.
     resolveFn({ default: StackComponent });
   });
 });
