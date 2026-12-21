@@ -169,6 +169,32 @@ export interface UsageEntry {
   limit: number;
 }
 
+type OverageGuard = (threshold: UsageThreshold, entry: UsageEntry | undefined) => boolean;
+
+const hasEnabledThreshold: OverageGuard = (threshold) => threshold.enabled;
+const hasUsageEntry: OverageGuard = (_threshold, entry) => entry !== undefined;
+const hasValidUsageValues: OverageGuard = (_threshold, entry) =>
+  entry !== undefined &&
+  Number.isFinite(entry.current) &&
+  Number.isFinite(entry.limit) &&
+  entry.limit > 0;
+const exceedsLimit: OverageGuard = (_threshold, entry) =>
+  entry !== undefined && entry.current > entry.limit;
+
+const overageGuards: readonly OverageGuard[] = [
+  hasEnabledThreshold,
+  hasUsageEntry,
+  hasValidUsageValues,
+  exceedsLimit,
+];
+
+function passesOverageGuards(
+  threshold: UsageThreshold,
+  entry: UsageEntry | undefined
+): boolean {
+  return overageGuards.every((guard) => guard(threshold, entry));
+}
+
 /**
  * Evaluates all thresholds against a usage map.
  * usageMap key format: `${subscriptionId}:${metric}`
@@ -209,11 +235,9 @@ export function evaluateOverages(
   const notifications: OverageNotification[] = [];
 
   for (const threshold of thresholds) {
-    if (!threshold.enabled) continue;
-
     const key = `${threshold.subscriptionId}:${threshold.metric}`;
     const entry = usageMap[key];
-    if (!entry) continue;
+    if (!passesOverageGuards(threshold, entry)) continue;
 
     const notification = generateOverageNotification(
       threshold.subscriptionId,

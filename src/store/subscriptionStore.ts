@@ -77,6 +77,10 @@ import {
   CreditMemo,
   getPeriodDays,
 } from '../utils/proration';
+import { crossChainRoutingService } from '../services/crossChainRoutingService';
+import { crossChainNotificationService } from '../services/crossChainNotificationService';
+import { accountService } from '../services/accountService';
+import { useAuthStore } from './authStore';
 import {
   calculateEarlyResumeCredit,
   calculatePauseCredit,
@@ -660,6 +664,20 @@ export const useSubscriptionStore = create<SubscriptionState>()(
         return history.filter((record) => record.subscriptionId === subscriptionId);
       },
 
+          await syncRenewalReminders(get().subscriptions);
+          const isAuthenticated = useAuthStore.getState().isAuthenticated;
+          const mergedState = isAuthenticated
+            ? {
+                subscriptions: Object.fromEntries(
+                  (await accountService.syncSubscriptions(get().subscriptions)).map((subscription) => [
+                    subscription.id,
+                    normalizeSubscription(subscription),
+                  ])
+                ),
+                metadata: get().crdtMetadata || {},
+              }
+            : await mockSyncApiCall(localState);
+          const subscriptionsArray = Object.values(mergedState.subscriptions);
       getActivePause: (subscriptionId) =>
         get().pauseHistory.find(
           (record) =>
@@ -675,6 +693,17 @@ export const useSubscriptionStore = create<SubscriptionState>()(
         return event;
       },
 
+          get().calculateStats();
+          await useCalendarStore.getState().syncSubscriptions(get().subscriptions);
+        } catch (err) {
+          const appError = errorHandler.handleError(err as Error, {
+            action: 'syncWithServer',
+          });
+          set({
+            syncStatus: 'error',
+            error: appError,
+          });
+        }
       getLifecycleHistory: (subscriptionId) => {
         const events = get().lifecycleHistory ?? [];
         return sortLifecycleHistory(

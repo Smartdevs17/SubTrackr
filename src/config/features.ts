@@ -70,6 +70,7 @@ export const FEATURE_CONFIG: FeatureConfig = {
       FeatureId.ADVANCED_ANALYTICS,
       FeatureId.MULTI_CURRENCY,
       FeatureId.CRYPTO_INTEGRATION,
+      FeatureId.HOUSEHOLD_BUNDLE,
     ],
     [SubscriptionTier.ENTERPRISE]: [
       FeatureId.BASIC_SUBSCRIPTION_TRACKING,
@@ -81,6 +82,7 @@ export const FEATURE_CONFIG: FeatureConfig = {
       FeatureId.MULTI_CURRENCY,
       FeatureId.CRYPTO_INTEGRATION,
       FeatureId.TEAM_COLLABORATION,
+      FeatureId.HOUSEHOLD_BUNDLE,
       FeatureId.CUSTOM_REPORTS,
       FeatureId.API_ACCESS,
       FeatureId.PRIORITY_SUPPORT,
@@ -229,6 +231,17 @@ export const FEATURE_CONFIG: FeatureConfig = {
       segments: ['beta_testers', 'enterprise_tier'],
       createdAt: new Date('2024-03-01'),
       updatedAt: new Date('2024-05-01'),
+    },
+    [FeatureId.HOUSEHOLD_BUNDLE]: {
+      id: FeatureId.HOUSEHOLD_BUNDLE,
+      name: 'Household Bundles',
+      description: 'Manage shared household subscription plans and member seats',
+      enabled: false,
+      tierAccess: [SubscriptionTier.PREMIUM, SubscriptionTier.ENTERPRISE],
+      dependencies: [FeatureId.BASIC_SUBSCRIPTION_TRACKING],
+      rolloutPercentage: 100,
+      createdAt: new Date('2026-12-19'),
+      updatedAt: new Date('2026-12-19'),
     },
     [FeatureId.CUSTOM_REPORTS]: {
       id: FeatureId.CUSTOM_REPORTS,
