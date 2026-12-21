@@ -17,6 +17,10 @@
  *   /api/v1/webhooks/verify     — Incoming webhook signature verification demo
  */
 
+import express, { type Express } from 'express';
+import { Pool } from 'pg';
+import { loadDatabaseConfig } from '../config/database';
+import { createAccountRouter, enqueueRenewalReminderEmails } from '../account/accountRouter';
 import { randomBytes } from 'node:crypto';
 
 import express, { type Express, type Request, type Response } from 'express';
@@ -75,6 +79,7 @@ import { createPaymentSplitRouter } from '../services/payment/router/paymentSpli
 // ── Calendar + renewal reminders ──────────────────────────────────────────────
 import { calendarSyncService } from '../calendar/domain/CalendarSyncService';
 import { createCalendarSyncController } from '../calendar/controller/calendarSyncController';
+import { TurboIcalFeedCache } from '../calendar/domain/TurboIcalFeedCache';
 import { RenewalReminderScheduler } from '../calendar/domain/RenewalReminderScheduler';
 import { createRenewalReminderController } from '../calendar/controller/renewalReminderController';
 
@@ -122,6 +127,7 @@ const paddleWebhookVerifier = PaddleWebhookVerifier.fromEnvironment();
 
 const renewalScheduler = new RenewalReminderScheduler(calendarSyncService);
 const calendarController = createCalendarSyncController({ syncService: calendarSyncService });
+const icalFeedCache = new TurboIcalFeedCache();
 const reminderController = createRenewalReminderController({ scheduler: renewalScheduler });
 
 /**
@@ -167,12 +173,18 @@ const MAX_JSON_BODY = '256kb';
 export interface CreateApiServerOptions {
   /** Optional middleware applied before cache headers (e.g. auth). */
   beforeCache?: express.RequestHandler[];
+  /** Enables authenticated account, subscription, and guest-link endpoints. */
+  accountPool?: Pool;
+  authTokenSecret?: string;
+  guestAccessRegionOrigins?: Record<string, string>;
+  publicApiOrigin?: string;
 }
 
 export function createApiServer(options: CreateApiServerOptions = {}): Express {
   const app = express();
 
   app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
 
   // ── Security headers (CSP + HSTS + framing) — #1769 ──────────────────────
   // Applied before all routes so every response carries the policy.
@@ -282,6 +294,17 @@ export function createApiServer(options: CreateApiServerOptions = {}): Express {
 
   // ── CDN-cached public routes ───────────────────────────────────────────────
   app.use(cacheHeadersMiddleware());
+  if (options.accountPool) {
+    app.use(
+      '/api/v1',
+      createAccountRouter({
+        pool: options.accountPool,
+        tokenSecret: options.authTokenSecret ?? '',
+        regionOrigins: options.guestAccessRegionOrigins,
+        publicOrigin: options.publicApiOrigin,
+      })
+    );
+  }
   app.use(createPublicApiRouter());
   app.use(createSubscriptionOpsRouter());
   app.use('/api/v1/search', createSearchRouter());
@@ -375,25 +398,34 @@ export function createApiServer(options: CreateApiServerOptions = {}): Express {
     res.json(calendarController.getConnection(req.params.id));
   });
   calRouter.patch('/connections/:id', (req: Request, res: Response) => {
-    res.json(calendarController.updateConnectionSettings(req.params.id, req.body));
+    const result = calendarController.updateConnectionSettings(req.params.id, req.body);
+    if (result.success) icalFeedCache.invalidate(req.params.id);
+    res.json(result);
   });
   calRouter.delete('/connections/:id', (req: Request, res: Response) => {
-    res.json(calendarController.disconnectConnection(req.params.id));
+    const result = calendarController.disconnectConnection(req.params.id);
+    if (result.success) icalFeedCache.invalidate(req.params.id);
+    res.json(result);
   });
 
   // Events
   calRouter.post('/connections/:id/events', (req: Request, res: Response) => {
     const result = calendarController.createEvent(req.params.id, req.body);
+    if (result.success) icalFeedCache.invalidate(req.params.id);
     res.status(result.success ? 201 : (result.status ?? 400)).json(result);
   });
   calRouter.get('/connections/:id/events', (req: Request, res: Response) => {
     res.json(calendarController.listEvents(req.params.id));
   });
   calRouter.patch('/events/:id', (req: Request, res: Response) => {
-    res.json(calendarController.updateEvent(req.params.id, req.body));
+    const result = calendarController.updateEvent(req.params.id, req.body);
+    if (result.success) icalFeedCache.invalidate(String((result.data as { connectionId?: string } | undefined)?.connectionId ?? ''));
+    res.json(result);
   });
   calRouter.delete('/events/:id', (req: Request, res: Response) => {
-    res.json(calendarController.deleteEvent(req.params.id));
+    const result = calendarController.deleteEvent(req.params.id);
+    if (result.success) icalFeedCache.invalidate(String((result.data as { connectionId?: string } | undefined)?.connectionId ?? ''));
+    res.json(result);
   });
   calRouter.get('/subscriptions/:subId/events', (req: Request, res: Response) => {
     res.json(calendarController.listEventsBySubscription(req.params.subId));
@@ -405,13 +437,19 @@ export function createApiServer(options: CreateApiServerOptions = {}): Express {
 
   // Sync operations
   calRouter.post('/connections/:id/sync/push', (req: Request, res: Response) => {
-    res.json(calendarController.pushSync(req.params.id));
+    const result = calendarController.pushSync(req.params.id);
+    icalFeedCache.invalidate(req.params.id);
+    res.json(result);
   });
   calRouter.post('/connections/:id/sync/pull', (req: Request, res: Response) => {
-    res.json(calendarController.pullSync(req.params.id, req.body?.remoteChanges ?? []));
+    const result = calendarController.pullSync(req.params.id, req.body?.remoteChanges ?? []);
+    icalFeedCache.invalidate(req.params.id);
+    res.json(result);
   });
   calRouter.post('/connections/:id/sync/full', (req: Request, res: Response) => {
-    res.json(calendarController.fullSync(req.params.id, req.body?.remoteChanges ?? []));
+    const result = calendarController.fullSync(req.params.id, req.body?.remoteChanges ?? []);
+    icalFeedCache.invalidate(req.params.id);
+    res.json(result);
   });
 
   // ICS export
@@ -421,6 +459,42 @@ export function createApiServer(options: CreateApiServerOptions = {}): Express {
     res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="subscriptions.ics"');
     res.send(result.data?.ics);
+  });
+
+  calRouter.get('/feed.ics/:connectionId', (req: Request, res: Response) => {
+    try {
+      const lookup = icalFeedCache.getOrCreate(req.params.connectionId, () => {
+        const result = calendarController.exportICS(req.params.connectionId);
+        if (!result.success || !result.data?.ics) {
+          throw new Error(result.error ?? 'iCal feed not found');
+        }
+        return result.data.ics;
+      });
+      const requestLogger = (req as unknown as {
+        log?: { info: (message: string, context?: unknown) => void };
+      }).log;
+      requestLogger?.info('iCal feed cache lookup', {
+        connectionId: req.params.connectionId,
+        cache: lookup.hit ? 'hit' : 'miss',
+      });
+      res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+      res.setHeader('Cache-Control', 'private, max-age=300, stale-while-revalidate=900');
+      res.setHeader('X-SubTrackr-Cache', lookup.hit ? 'HIT' : 'MISS');
+      res.send(lookup.value);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'iCal feed not found';
+      const requestLogger = (req as unknown as {
+        log?: { warn: (message: string, context?: unknown) => void };
+      }).log;
+      requestLogger?.warn('iCal feed request failed', {
+        connectionId: req.params.connectionId,
+        error: message,
+      });
+      res.status(message.toLowerCase().includes('not found') ? 404 : 400).json({
+        success: false,
+        error: message,
+      });
+    }
   });
 
   // Webhook notifications from calendar providers
@@ -496,7 +570,26 @@ export function createApiServer(options: CreateApiServerOptions = {}): Express {
 }
 
 export function startApiServer(port: number = Number(process.env.PORT ?? 3000)): Express {
-  const app = createApiServer();
+  const regionOrigins = process.env.GUEST_ACCESS_REGION_ORIGINS
+    ? (JSON.parse(process.env.GUEST_ACCESS_REGION_ORIGINS) as Record<string, string>)
+    : undefined;
+  const pool = new Pool(loadDatabaseConfig().primary);
+  const app = createApiServer({
+    accountPool: pool,
+    authTokenSecret: process.env.AUTH_TOKEN_SECRET ?? '',
+    guestAccessRegionOrigins: regionOrigins,
+    publicApiOrigin: process.env.GUEST_ACCESS_PUBLIC_ORIGIN,
+  });
+  if ((process.env.AUTH_TOKEN_SECRET ?? '').length >= 32) {
+    const enqueueReminders = () => {
+      void enqueueRenewalReminderEmails(pool).catch((error: unknown) => {
+        console.error('[renewal-reminders] Failed to enqueue email reminders:', error);
+      });
+    };
+    enqueueReminders();
+    const reminderTimer = setInterval(enqueueReminders, 15 * 60 * 1000);
+    reminderTimer.unref();
+  }
   app.listen(port, () => {
     // eslint-disable-next-line no-console
     console.log(`SubTrackr API listening on port ${port}`);
