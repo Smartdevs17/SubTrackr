@@ -99,6 +99,14 @@ load-tests/reports/*
 # React Native
 .expo-shared/
 
+
+# Test snapshots
+__snapshots__/
+*.snap
+*testsnapshot*
+testsnapshot*/
+**/testsnapshot*/
+
 # Build artifacts
 build_errors*.txt
 contracts/migrations/history/*

@@ -110,3 +110,151 @@ The HTTP layer is unchanged:
 
 Tests: `backend/services/billing/__tests__/prorationEngine.test.ts` covers hour
 precision, annual cycles, clamping, credits, aggregation and validation.
+
+## Batch upgrade proration previews (issue #2472)
+
+The version 1 batch preview contract is independent preview-only processing. It
+does not create proration records, apply subscription changes, execute payments,
+or issue credits. Each item is delegated to
+`backend/services/billing/prorationEngine.ts` and retains the canonical exact-
+timestamp calculation behaviour.
+
+The shared browser-safe contract is
+`src/types/upgradeProrationBatch.ts`. The backend service is
+`backend/src/services/upgrade_prorate/batchPreviewService.ts`, and the web client
+module is `apps/web/components/upgrade_prorate.ts`.
+
+### Wire representation
+
+Version 1 uses a fixed-position JSON row for each request:
+
+```json
+{
+  "version": 1,
+  "rows": [
+    [
+      "sub-1",
+      "basic",
+      "Basic",
+      19.99,
+      "monthly",
+      "pro",
+      "Pro",
+      39.99,
+      "monthly",
+      "2026-09-01T00:00:00.000Z",
+      "2026-10-01T00:00:00.000Z",
+      "2026-09-15T12:30:00.000Z",
+      null,
+      "hour",
+      { "includeTax": true, "defaultTaxRate": 8.25, "currency": "USD" }
+    ]
+  ]
+}
+```
+
+The fixed field order is:
+
+1. `subscriptionId`
+2. `currentPlanId`
+3. `currentPlanName`
+4. `currentPrice`
+5. `currentCycle`
+6. `newPlanId`
+7. `newPlanName`
+8. `newPrice`
+9. `newCycle`
+10. `cycleStartDate`
+11. `cycleEndDate`
+12. `effectiveDate`
+13. `mode`
+14. `precision`
+15. `config`
+
+`subscriptionId`, `effectiveDate`, `mode`, `precision`, and `config` are optional
+and use JSON `null` in the tuple. Required string fields must be non-empty,
+prices must be finite and non-negative, cycles and modes must be supported, dates
+must be valid and cycle end must be after cycle start, and nested `config` fields
+must use their declared types. Unknown fields and unsupported schema versions are
+rejected. Every batch item is validated before any canonical calculation; a
+single invalid item rejects the complete batch.
+
+Batch configuration intentionally accepts only `includeTax`, `defaultTaxRate`,
+and `currency`, the fields consumed by the canonical exact calculator. Fields
+such as `policy`, `minProratedAmount`, `refundGracePeriodDays`, and `allowCredits`
+are rejected rather than appearing to change the preview when the engine does not
+apply them. The batch-only `defaultTaxRate` range is 0–100 percent; this keeps
+the bounded monetary inputs safe through tax calculation and cents rounding.
+It is a validation limit on this new batch contract only: the canonical
+calculator and existing single-preview interfaces are unchanged.
+
+### Limits and compatibility
+
+- Maximum batch size: 50 items.
+- Maximum encoded request: 256 KiB.
+- Maximum plan names: 128 characters.
+- Maximum plan and subscription identifiers: 128 characters.
+- Maximum date strings: 64 characters.
+- Maximum currency code: 12 characters.
+- Maximum input price: `Number.MAX_SAFE_INTEGER / 200`, which keeps the
+  canonical cents rounding within the safe integer range even at 100% tax.
+- Maximum response data: 256 KiB, measured before transport compression.
+- Maximum response envelope accepted by the web decoder: 260 KiB, leaving up
+  to 4 KiB for the standard API envelope and metadata.
+
+The version field is intentionally numeric and starts at 1. Breaking tuple layout
+changes require a new version. Unknown fields are rejected rather than ignored.
+Ordinary standard JSON responses remain unchanged.
+
+### Observability
+
+The batch service exposes an injectable metrics hook for low-cardinality
+counters and duration under `subtrackr.upgradeProration.batch`; it defaults to
+no-op metrics until an integration supplies the application's metrics adapter.
+The existing logger records rejection/processing outcomes with only error code,
+batch size, and encoded byte count. Subscription IDs and encoded payloads are
+not logged or used as metric labels. No mounted route currently wires a metrics
+adapter.
+
+### Performance status
+
+The experimental fixed-position representation reduced request payloads, but
+transport and CPU behavior must be measured with the real HTTP client. Existing
+response compression middleware is unrelated to the JSON tuple representation and
+does not establish a production network benefit.
+
+For the heterogeneous corrected prototype, at 50 items the ordinary batch request
+was 18,899 bytes and the tuple v1 request was 9,828 bytes. Combined request and
+response data was 102,450 bytes for ordinary JSON and 93,379 bytes for tuple v1.
+With response/request gzip, the experimental combined values were 12,393 bytes and
+12,065 bytes respectively; Brotli values were 12,635 bytes and 12,428 bytes.
+These are in-process measurements, not HTTP or network latency guarantees.
+
+The actual backend service benchmark, reproducible with
+`corepack pnpm@11.17.0 exec tsx backend/benchmark/upgradeProrationBatchBenchmark.ts`,
+ran on Node 24.22.3 with 100 warm-ups and 400 alternating end-to-end samples per
+format. Both paths perform client validation, JSON encoding, server-side
+structural validation, canonical calculation, finite-result checks, response
+size checks, standard response-envelope generation, and response JSON
+serialization. The tuple path additionally runs the production decoder and
+default no-op metrics hooks. Correctness was checked against direct canonical
+calculations before timing.
+
+| Items | Request bytes: ordinary / tuple | Combined request + response bytes: ordinary / tuple | Ordinary p50/p95/p99 ms | Tuple p50/p95/p99 ms |
+|---:|---:|---:|---:|---:|
+| 1 | 409 / 237 | 2,340 / 2,168 | 0.0531 / 0.1181 / 0.2468 | 0.0561 / 0.1198 / 0.1637 |
+| 10 | 3,762 / 1,965 | 20,568 / 18,771 | 0.3777 / 0.5998 / 0.6825 | 0.3725 / 0.5739 / 0.6960 |
+| 25 | 9,471 / 4,939 | 51,464 / 46,932 | 0.9042 / 1.2547 / 1.8343 | 0.8944 / 1.2773 / 1.6594 |
+| 50 | 18,899 / 9,828 | 102,564 / 93,493 | 1.8376 / 2.9047 / 3.4337 | 1.7930 / 2.5468 / 3.2145 |
+
+These are in-process measurements, not HTTP throughput or network latency
+guarantees. Tuple v1 reduces request bytes, while processing latency is not
+consistently lower than ordinary batch JSON.
+
+### Integration status
+
+The existing `prorationRouter` implementation is not mounted by
+`createApiServer`. Mounting a batch endpoint requires authentication,
+subscription ownership verification, and a confirmed existing route policy.
+Without those guarantees, the implementation provides only production modules
+and tests rather than a live API route or web consumer.

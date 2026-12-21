@@ -38,7 +38,9 @@ describe('CircuitBreaker', () => {
   });
 
   it('trips to OPEN after failureThreshold consecutive failures', async () => {
-    const failing = async () => { throw new Error('fail'); };
+    const failing = async () => {
+      throw new Error('fail');
+    };
     await expect(breaker.execute(failing)).rejects.toThrow('fail');
     await expect(breaker.execute(failing)).rejects.toThrow('fail');
     await expect(breaker.execute(failing)).rejects.toThrow('fail');
@@ -46,7 +48,9 @@ describe('CircuitBreaker', () => {
   });
 
   it('resets failure count on success (no trip)', async () => {
-    const failing = async () => { throw new Error('fail'); };
+    const failing = async () => {
+      throw new Error('fail');
+    };
     const succeeding = async () => 'ok';
 
     // 2 failures (below threshold of 3)
@@ -61,18 +65,24 @@ describe('CircuitBreaker', () => {
   });
 
   it('throws CircuitOpenError when OPEN', async () => {
-    const failing = async () => { throw new Error('fail'); };
+    const failing = async () => {
+      throw new Error('fail');
+    };
     for (let i = 0; i < 3; i++) {
       await expect(breaker.execute(failing)).rejects.toThrow('fail');
     }
     await expect(breaker.execute(async () => 'should not reach')).rejects.toThrow(CircuitOpenError);
-    await expect(breaker.execute(async () => 'should not reach')).rejects.toThrow(/Circuit breaker/);
+    await expect(breaker.execute(async () => 'should not reach')).rejects.toThrow(
+      /Circuit breaker/
+    );
   });
 
   it('transitions to HALF-OPEN after recoveryTimeoutMs', async () => {
     jest.useFakeTimers();
 
-    const failing = async () => { throw new Error('fail'); };
+    const failing = async () => {
+      throw new Error('fail');
+    };
     for (let i = 0; i < 3; i++) {
       await expect(breaker.execute(failing)).rejects.toThrow('fail');
     }
@@ -88,7 +98,9 @@ describe('CircuitBreaker', () => {
   it('closes from HALF-OPEN after successThreshold successes', async () => {
     jest.useFakeTimers();
 
-    const failing = async () => { throw new Error('fail'); };
+    const failing = async () => {
+      throw new Error('fail');
+    };
     for (let i = 0; i < 3; i++) {
       await expect(breaker.execute(failing)).rejects.toThrow('fail');
     }
@@ -108,7 +120,9 @@ describe('CircuitBreaker', () => {
   it('re-opens from HALF-OPEN on any failure', async () => {
     jest.useFakeTimers();
 
-    const failing = async () => { throw new Error('fail'); };
+    const failing = async () => {
+      throw new Error('fail');
+    };
     for (let i = 0; i < 3; i++) {
       await expect(breaker.execute(failing)).rejects.toThrow('fail');
     }
@@ -123,7 +137,9 @@ describe('CircuitBreaker', () => {
   });
 
   it('can be manually reset', async () => {
-    const failing = async () => { throw new Error('fail'); };
+    const failing = async () => {
+      throw new Error('fail');
+    };
     for (let i = 0; i < 3; i++) {
       await expect(breaker.execute(failing)).rejects.toThrow('fail');
     }
@@ -136,7 +152,9 @@ describe('CircuitBreaker', () => {
   it('CircuitOpenError carries name and openUntil', async () => {
     jest.useFakeTimers();
 
-    const failing = async () => { throw new Error('fail'); };
+    const failing = async () => {
+      throw new Error('fail');
+    };
     for (let i = 0; i < 3; i++) {
       await expect(breaker.execute(failing)).rejects.toThrow('fail');
     }
@@ -161,7 +179,9 @@ describe('CircuitBreaker', () => {
   });
 
   it('handles non-Error throws', async () => {
-    const throwString = async () => { throw 'string error'; };
+    const throwString = async () => {
+      throw 'string error';
+    };
     await expect(breaker.execute(throwString)).rejects.toBe('string error');
     // Should still count as a failure
     await expect(breaker.execute(throwString)).rejects.toBe('string error');

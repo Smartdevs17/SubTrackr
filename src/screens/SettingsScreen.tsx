@@ -4,6 +4,7 @@ import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
 import { useTheme } from '../context/ThemeContext';
+import { useAuthStore } from '../store/authStore';
 import { useNotificationCenterStore } from '../store/notificationCenterStore';
 
 type SettingsNavigationProp = NativeStackNavigationProp<RootStackParamList>;
@@ -15,6 +16,7 @@ export const SettingsScreen = () => {
   const [emailEnabled, setEmailEnabled] = useState(false);
   const [smsEnabled, setSmsEnabled] = useState(false);
   const [quietHoursEnabled, setQuietHoursEnabled] = useState(false);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const inboxUnread = useNotificationCenterStore((s) => s.getUnreadCount());
 
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -22,6 +24,18 @@ export const SettingsScreen = () => {
   return (
     <ScrollView style={styles.container} testID="settings-screen">
       <Text style={styles.header}>Notification Preferences</Text>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Account & subscription sync</Text>
+        <TouchableOpacity
+          style={styles.debugButton}
+          onPress={() => navigation.navigate('AccountAccess')}
+          accessibilityRole="button">
+          <Text style={styles.debugButtonText}>
+            {isAuthenticated ? 'Manage account' : 'Sign in or create account'}
+          </Text>
+        </TouchableOpacity>
+      </View>
 
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Appearance</Text>
