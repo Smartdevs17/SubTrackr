@@ -60,7 +60,8 @@ export function parseErrorBody(body: unknown, fallbackMessage: string): ParsedEr
 
   if (b.error && typeof b.error === 'object') {
     return {
-      message: typeof b.error.message === 'string' && b.error.message ? b.error.message : fallbackMessage,
+      message:
+        typeof b.error.message === 'string' && b.error.message ? b.error.message : fallbackMessage,
       code: typeof b.error.code === 'string' ? b.error.code : undefined,
       details: b.error.details && typeof b.error.details === 'object' ? b.error.details : undefined,
       requestId,

@@ -11,7 +11,12 @@ describe('parseErrorBody', () => {
         },
         'fallback'
       )
-    ).toEqual({ message: 'bad', code: 'VALIDATION', details: { amount: 'positive' }, requestId: 'r1' });
+    ).toEqual({
+      message: 'bad',
+      code: 'VALIDATION',
+      details: { amount: 'positive' },
+      requestId: 'r1',
+    });
   });
 
   it('reads the legacy { message, code } shape', () => {

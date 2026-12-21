@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 PKG_MANAGER ?= $(shell command -v pnpm >/dev/null 2>&1 && echo pnpm || echo npm)
 
-.PHONY: help dev test lint check typecheck typecheck-repo test-backend snooze-token-test snooze-token-verify snooze-token-check ical-feed-test team-invitation-test pause-schedule-test issue-scope-check payment-retry-test import-wizard-test export-bundle-test calendar-sync-test dev-import-wizard dev-export-bundle
+.PHONY: help dev test lint check typecheck typecheck-repo test-backend snooze-token-test snooze-token-verify snooze-token-check ical-feed-test team-invitation-test pause-schedule-test issue-scope-check wave-issues-test payment-retry-test import-wizard-test export-bundle-test calendar-sync-test dev-import-wizard dev-export-bundle
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | sort
@@ -50,6 +50,13 @@ pause-schedule-test: ## Run pause schedule unit tests
 
 issue-scope-check: typecheck-repo snooze-token-test ical-feed-test team-invitation-test pause-schedule-test ## Type-check and test all issue scope paths
 
+wave-issues-test: ## Type-check and test issues #2437, #2438, #2439 and #2441
+	$(PKG_MANAGER) run typecheck:repo
+	npx jest --config jest.backend.config.js --testMatch '**/weekly_digest.test.ts' --testMatch '**/weekly_digest/__tests__/**/*.test.ts' --runInBand
+	npx jest --config jest.backend.config.js --testMatch '**/iOS_widget_data/__tests__/**/*.test.ts' --runInBand
+	npx jest --config jest.backend.config.js --testMatch '**/trial_window.test.ts' --testMatch '**/trial_window/__tests__/**/*.test.ts' --runInBand
+	npx jest --config jest.backend.config.js --testMatch '**/metered_event_clock.test.ts' --testMatch '**/screens/metered_event.test.ts' --runInBand
+
 payment-retry-test: ## Run payment retry unit tests
 	npx jest --config jest.backend.config.js --testPathPattern=backend/src/services/payment_retry/__tests__/paymentRetry.test.ts --runInBand
 
@@ -61,6 +68,12 @@ export-bundle-test: ## Run export bundle unit tests
 
 calendar-sync-test: ## Run calendar sync hardening tests
 	npx jest --config jest.backend.config.js --testPathPattern=backend/src/middleware/__tests__/calendar_sync.test.ts --runInBand
+
+renewal-notice-test: ## Run renewal notice coalescing tests (issue #2488)
+	npx jest --config jest.backend.config.js --testMatch '**/packages/categorization/**/__tests__/**/*.test.ts' --runInBand
+	npx jest --config jest.backend.config.js --testPathPattern packages/pricing/__tests__/renewal_notice.test.ts --runInBand
+
+.PHONY: renewal-notice-test
 
 dev-import-wizard: import-wizard-test ## Zero-config local check for import wizard
 

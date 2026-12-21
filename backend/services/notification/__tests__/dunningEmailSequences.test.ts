@@ -40,6 +40,19 @@ function addTwoVariants(
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('DunningEmailSequenceService – variant management', () => {
+  it('uses the injected clock for identifiers and persisted timestamps', () => {
+    let currentTime = 1_700_000_000_000;
+    const svc = new DunningEmailSequenceService({ now: () => currentTime });
+    const variant = svc.createVariant({ name: 'Timed', subject: 's', body: 'b', stage: 'retry' });
+
+    expect(variant.id).toContain(`var_${currentTime.toString(36)}_`);
+    expect(variant.createdAt).toBe(currentTime);
+    expect(variant.updatedAt).toBe(currentTime);
+
+    currentTime += 500;
+    expect(svc.updateVariant(variant.id, { name: 'Updated' }).updatedAt).toBe(currentTime);
+  });
+
   it('creates a variant with all required fields', () => {
     const svc = makeService();
     const v = svc.createVariant({

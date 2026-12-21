@@ -13,6 +13,7 @@ import {
 import { InvoiceStatus } from '../types/invoice';
 import { AppError } from '../services/errorHandler';
 import { useInvoiceStore } from './invoiceStore';
+import { canApplyCreditNote, canTransitionCreditNote } from '../../ml-service/app/credit_note';
 
 const STORAGE_KEY = 'subtrackr-credits';
 
@@ -148,6 +149,9 @@ export const useCreditStore = create<CreditState>()(
         if (!note) {
           throw new Error('Credit note not found');
         }
+        if (!canTransitionCreditNote(note.status, CreditNoteStatus.ISSUED)) {
+          throw new Error(`Cannot issue a credit note in ${note.status} status`);
+        }
         const updated: CreditNote = {
           ...note,
           status: CreditNoteStatus.ISSUED,
@@ -163,7 +167,7 @@ export const useCreditStore = create<CreditState>()(
       voidCreditNote: (id) => {
         const note = get().creditNotes.find((c) => c.id === id);
         if (!note) return;
-        if (note.status === CreditNoteStatus.APPLIED) return;
+        if (!canTransitionCreditNote(note.status, CreditNoteStatus.VOID)) return;
         const updated: CreditNote = {
           ...note,
           status: CreditNoteStatus.VOID,
@@ -180,17 +184,14 @@ export const useCreditStore = create<CreditState>()(
         if (noteIndex === -1) return null;
 
         const note = state.creditNotes[noteIndex];
-        if (
-          note.status === CreditNoteStatus.EXPIRED ||
-          note.status === CreditNoteStatus.VOID ||
-          note.status === CreditNoteStatus.APPLIED
-        ) {
+        if (!canApplyCreditNote(note.status)) {
           return null;
         }
+        if (!Number.isFinite(note.remainingAmount) || note.remainingAmount <= 0) return null;
 
-        const applyAmount = Math.min(amount ?? note.remainingAmount, note.remainingAmount);
-
-        if (applyAmount <= 0) return null;
+        const requestedAmount = amount ?? note.remainingAmount;
+        if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) return null;
+        const applyAmount = Math.min(requestedAmount, note.remainingAmount);
 
         const newRemaining = note.remainingAmount - applyAmount;
         const newStatus =
@@ -263,9 +264,7 @@ export const useCreditStore = create<CreditState>()(
           .filter(
             (c) =>
               c.subscriptionId === subscriptionId &&
-              c.status !== CreditNoteStatus.EXPIRED &&
-              c.status !== CreditNoteStatus.VOID &&
-              c.status !== CreditNoteStatus.APPLIED &&
+              canApplyCreditNote(c.status) &&
               c.remainingAmount > 0
           )
           .sort((a, b) => b.priority - a.priority || a.issuedAt.getTime() - b.issuedAt.getTime());
@@ -282,7 +281,7 @@ export const useCreditStore = create<CreditState>()(
         const newTransactions: PrepaymentTransaction[] = [];
 
         for (const note of eligibleNotes) {
-          if (note.remainingAmount <= 0) continue;
+            if (!canApplyCreditNote(note.status) || note.remainingAmount <= 0) continue;
 
           for (const invoice of openInvoices) {
             if (note.remainingAmount <= 0) break;
@@ -337,9 +336,7 @@ export const useCreditStore = create<CreditState>()(
         const now = new Date();
         set((state) => ({
           creditNotes: state.creditNotes.map((note) => {
-            if (note.status === CreditNoteStatus.EXPIRED) return note;
-            if (note.status === CreditNoteStatus.VOID) return note;
-            if (note.status === CreditNoteStatus.APPLIED) return note;
+            if (!canTransitionCreditNote(note.status, CreditNoteStatus.EXPIRED)) return note;
             if (note.expiresAt.getTime() > now.getTime()) return note;
             if (note.remainingAmount <= 0) return note;
 
