@@ -15,6 +15,7 @@
     "backend/prisma/export_bundle/**/*.ts",
     "backend/src/middleware/export_bundle.ts",
     "backend/src/routes/household_bundle/**/*.ts",
+    "backend/src/routes/monthly_digest/**/*.ts",
     "packages/categorization/**/*.ts",
     "packages/subscriptions/**/*.ts",
     "packages/categorization/**/*.ts",
