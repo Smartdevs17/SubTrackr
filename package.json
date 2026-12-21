@@ -140,7 +140,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@babel/core": "^7.29.16",
+    "@babel/core": "^7.29.21",
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "@config-plugins/detox": "^11.0.0",
