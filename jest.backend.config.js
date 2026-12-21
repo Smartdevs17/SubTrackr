@@ -16,21 +16,22 @@ module.exports = {
     '**/packages/flags/**/__tests__/**/*.test.ts',
     '**/packages/subscriptions/**/__tests__/**/*.test.ts',
     '**/packages/pricing/**/__tests__/**/*.test.ts',
+    '**/workers/src/**/__tests__/**/*.test.ts',
     '**/packages/categorization/**/__tests__/**/*.test.ts',
     '**/ml-service/app/**/__tests__/**/*.test.ts',
+    '**/apps/web/app/snooze_token/__tests__/**/*.test.ts',
+    '**/apps/web/app/**/__tests__/**/*.test.ts',
+    '**/apps/web/components/connected_account/__tests__/**/*.test.ts',
+    '**/apps/web/components/weekly_digest/__tests__/**/*.test.ts',
+    '**/apps/web/components/receipt_parser/__tests__/**/*.test.ts',
+    '**/apps/web/components/account_recovery_kit/__tests__/**/*.test.ts',
     '**/workers/src/jobs/__tests__/**/*.test.ts',
-    '**/packages/categorization/**/__tests__/**/*.test.ts',
     '**/shared/types/__tests__/**/*.test.ts',
     '**/shared/errors/__tests__/**/*.test.ts',
     '**/scripts/__tests__/**/*.test.ts',
+    '**/scripts/goal_tracker/__tests__/**/*.test.ts',
     '**/src/services/__tests__/usageMeteringClient.test.ts',
     '**/src/services/__tests__/multiProviderBillingClient.test.ts',
-    '**/workers/src/jobs/iOS_widget_data/__tests__/**/*.test.ts',
-    '**/workers/src/handlers/trial_window/__tests__/**/*.test.ts',
-    '**/workers/src/handlers/shared_payer/__tests__/**/*.test.ts',
-    '**/apps/web/components/weekly_digest/__tests__/**/*.test.ts',
-    '**/apps/web/components/receipt_parser/__tests__/**/*.test.ts',
-    '**/apps/web/app/**/__tests__/**/*.test.ts',
     '**/apps/mobile/src/features/__tests__/**/*.test.ts',
     '**/apps/mobile/src/screens/**/*.test.ts',
   ],
@@ -44,7 +45,7 @@ module.exports = {
     ],
   },
   moduleFileExtensions: ['ts', 'js', 'json'],
-  // Coverage settings — aligned with Stryker break threshold (issue #914)
+  // Coverage settings - aligned with Stryker break threshold (issue #914)
   collectCoverageFrom: [
     'backend/**/*.ts',
     '!backend/**/*.test.ts',
@@ -65,5 +66,3 @@ module.exports = {
   },
   coverageReporters: ['text', 'lcov', 'json-summary'],
 };
-
-
