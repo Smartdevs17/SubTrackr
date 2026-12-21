@@ -16,6 +16,7 @@ module.exports = {
     '**/packages/flags/**/__tests__/**/*.test.ts',
     '**/packages/subscriptions/**/__tests__/**/*.test.ts',
     '**/packages/pricing/**/__tests__/**/*.test.ts',
+    '**/workers/src/**/__tests__/**/*.test.ts',
     '**/packages/categorization/**/__tests__/**/*.test.ts',
     '**/ml-service/app/**/__tests__/**/*.test.ts',
     '**/workers/src/jobs/__tests__/**/*.test.ts',

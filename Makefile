@@ -85,6 +85,10 @@ export-bundle-test: ## Run export bundle unit tests
 calendar-sync-test: ## Run calendar sync hardening tests
 	npx jest --config jest.backend.config.js --testPathPattern=backend/src/middleware/__tests__/calendar_sync.test.ts --runInBand
 
+ios-widget-data-test: ## Run iOS widget data precompute tests (issue #2487)
+	npx jest --config jest.backend.config.js --testMatch '**/workers/src/**/__tests__/**/*iOS_widget_data*.test.ts' --runInBand
+
+.PHONY: ios-widget-data-test
 renewal-notice-test: ## Run renewal notice coalescing tests (issue #2488)
 	npx jest --config jest.backend.config.js --testMatch '**/packages/categorization/**/__tests__/**/*.test.ts' --runInBand
 	npx jest --config jest.backend.config.js --testPathPattern packages/pricing/__tests__/renewal_notice.test.ts --runInBand

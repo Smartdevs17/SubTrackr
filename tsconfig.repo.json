@@ -28,6 +28,8 @@
     "workers/src/jobs/iCal_feed/**/*.ts",
     "workers/src/jobs/year_in_review/**/*.ts",
     "apps/web/components/team_invitation/**/*.ts",
+    "workers/src/**/*.ts",
+    "apps/mobile/src/features/pause_schedule.ts"
     "apps/mobile/src/features/pause_schedule.ts",
     "apps/mobile/src/features/shared_workspace.ts",
     "apps/mobile/src/screens/device_trust_record/**/*.ts",
