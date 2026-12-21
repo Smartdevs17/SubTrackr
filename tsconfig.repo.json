@@ -9,6 +9,8 @@
   "include": [
     "ml-service/app/**/*.ts",
     "backend/src/middleware/snooze_token/**/*.ts",
+    "backend/src/middleware/shared_workspace/**/*.ts",
+    "backend/src/services/duplicate_warning/**/*.ts",
     "backend/src/middleware/household_member_role/**/*.ts",
     "backend/src/services/household_member_role.ts",
     "backend/prisma/team_invitation.ts",
@@ -20,12 +22,17 @@
     "backend/src/routes/monthly_digest/**/*.ts",
     "packages/categorization/**/*.ts",
     "packages/subscriptions/**/*.ts",
+    "packages/pricing/trial_window.ts",
     "packages/categorization/**/*.ts",
     "packages/pricing/renewal_notice.ts",
     "workers/src/jobs/iCal_feed/**/*.ts",
     "workers/src/jobs/year_in_review/**/*.ts",
     "apps/web/components/team_invitation/**/*.ts",
     "apps/mobile/src/features/pause_schedule.ts",
+    "apps/mobile/src/features/shared_workspace.ts",
+    "apps/mobile/src/screens/device_trust_record/**/*.ts",
+    "scripts/duplicate_warning.ts",
+    "scripts/device_trust_record.ts"
     "apps/mobile/src/features/weekly_digest.ts",
     "apps/mobile/src/features/spend_trend_alert/**/*.ts",
     "apps/mobile/src/screens/spend_trend_alert.ts"
