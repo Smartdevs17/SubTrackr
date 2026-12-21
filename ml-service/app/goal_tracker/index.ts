@@ -28,7 +28,7 @@ export interface Goal extends SubscriptionGoal {
   readonly updatedAt: string;
 }
 
-export interface CreateGoalInput extends GoalDefinitionInput {}
+export type CreateGoalInput = GoalDefinitionInput;
 
 export interface GoalContributionInput extends GoalContributionRequest {
   readonly goalId: string;
