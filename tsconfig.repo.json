@@ -30,6 +30,7 @@
     "backend/src/routes/metered_event.ts",
     "workers/src/jobs/iOS_widget_data/**/*.ts",
     "workers/src/handlers/trial_window/**/*.ts",
+    "workers/src/handlers/renewal_notice.ts",
     "docs/adr/iOS_widget_data.ts"
   ],
   "exclude": ["**/__tests__/**", "**/*.test.ts"]

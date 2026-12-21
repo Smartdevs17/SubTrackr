@@ -1,4 +1,4 @@
-﻿/** Minimal Jest config for running backend-only TypeScript tests without Expo. */
+/** Minimal Jest config for running backend-only TypeScript tests without Expo. */
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
@@ -28,6 +28,7 @@ module.exports = {
     '**/src/services/__tests__/multiProviderBillingClient.test.ts',
     '**/workers/src/jobs/iOS_widget_data/__tests__/**/*.test.ts',
     '**/workers/src/handlers/trial_window/__tests__/**/*.test.ts',
+    '**/workers/src/handlers/__tests__/**/*.test.ts',
     '**/apps/web/components/weekly_digest/__tests__/**/*.test.ts',
     '**/apps/web/components/account_recovery_kit/__tests__/**/*.test.ts',
     '**/apps/mobile/src/features/__tests__/**/*.test.ts',
