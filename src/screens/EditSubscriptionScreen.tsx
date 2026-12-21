@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -17,9 +17,12 @@ import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/dat
 import { RootStackParamList } from '../navigation/types';
 import { useSubscriptionStore } from '../store';
 import { Button } from '../components/common/Button';
-import { getCurrencySymbol } from '../utils/formatting';
+import { formatCurrency, getCurrencySymbol } from '../utils/formatting';
 import { colors, spacing, typography, borderRadius } from '../utils/constants';
 import { BillingCycle, SubscriptionCategory } from '../types/subscription';
+import { previewProration } from '../utils/proration';
+import { accountService } from '../services/accountService';
+import { useAuthStore } from '../store/authStore';
 type EditSubscriptionRouteProp = RouteProp<RootStackParamList, 'EditSubscription'>;
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -53,6 +56,56 @@ const EditSubscriptionScreen: React.FC = () => {
   const [cryptoAmount, setCryptoAmount] = useState(subscription?.cryptoAmount?.toString() ?? '');
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [pickerMode, setPickerMode] = useState<'date' | 'time'>('date');
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const parsedPriceForPreview = Number.parseFloat(price.replace(/,/g, '.'));
+  const hasPriceChangePreview =
+    Number.isFinite(parsedPriceForPreview) &&
+    parsedPriceForPreview > 0 &&
+    parsedPriceForPreview !== subscription?.price;
+  const prorationPreview = hasPriceChangePreview && subscription
+    ? previewProration(subscription, parsedPriceForPreview)
+    : null;
+  const [apiProrationPreview, setApiProrationPreview] = useState<{
+    amount: number;
+    isCredit: boolean;
+    remainingDays: number;
+  } | null>(null);
+  const [apiProrationUnavailable, setApiProrationUnavailable] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!subscription || !isAuthenticated || !hasPriceChangePreview) {
+      setApiProrationPreview(null);
+      setApiProrationUnavailable(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    setApiProrationUnavailable(false);
+    setApiProrationPreview(null);
+    accountService
+      .previewAdjustment(subscription.id, parsedPriceForPreview)
+      .then((preview) => {
+        if (active) setApiProrationPreview(preview);
+      })
+      .catch(() => {
+        if (active) {
+          setApiProrationPreview(null);
+          setApiProrationUnavailable(true);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    isAuthenticated,
+    hasPriceChangePreview,
+    parsedPriceForPreview,
+    subscription?.id,
+    subscription?.price,
+  ]);
 
   if (!subscription) {
     return (
@@ -268,6 +321,23 @@ const EditSubscriptionScreen: React.FC = () => {
                   />
                 </View>
                 {priceError ? <Text style={styles.errorText}>{priceError}</Text> : null}
+                {prorationPreview ? (
+                  <Text style={styles.hintText}>
+                    Estimated mid-cycle{' '}
+                    {(apiProrationPreview ?? prorationPreview).isCredit ? 'credit' : 'charge'}:{' '}
+                    {formatCurrency(
+                      (apiProrationPreview ?? prorationPreview).amount,
+                      currency
+                    )}{' '}
+                    ({(apiProrationPreview ?? prorationPreview).remainingDays} days remaining).
+                    Tracking estimate only; no payment is processed.
+                  </Text>
+                ) : null}
+                {apiProrationUnavailable ? (
+                  <Text style={styles.hintText}>
+                    The server estimate is unavailable; the local estimate is shown.
+                  </Text>
+                ) : null}
                 {subscription.cryptoStreamId ? (
                   <Text style={styles.hintText}>
                     ⚠️ On-chain stream exists — price changes apply locally only.
