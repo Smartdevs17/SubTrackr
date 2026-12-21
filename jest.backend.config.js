@@ -23,6 +23,7 @@ module.exports = {
     '**/shared/types/__tests__/**/*.test.ts',
     '**/shared/errors/__tests__/**/*.test.ts',
     '**/scripts/__tests__/**/*.test.ts',
+    '**/scripts/goal_tracker/__tests__/**/*.test.ts',
     '**/src/services/__tests__/usageMeteringClient.test.ts',
     '**/src/services/__tests__/multiProviderBillingClient.test.ts',
     '**/workers/src/jobs/iOS_widget_data/__tests__/**/*.test.ts',
