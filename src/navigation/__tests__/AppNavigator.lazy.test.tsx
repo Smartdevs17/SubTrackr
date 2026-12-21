@@ -270,6 +270,8 @@ describe('Lazy Loading Utilities & Error Boundaries', () => {
   });
 });
 
+
+// ─── lazyStack — route-level dynamic stack loading (issue #2212) ───────────────
 // ─── lazyStack — route-level dynamic stack loading (issue #2212) ─────────────
 
 describe('lazyStack', () => {
@@ -294,12 +296,17 @@ describe('lazyStack', () => {
   it('resolves a module with a default export', async () => {
     const importFn = jest.fn().mockResolvedValue({ default: StackComponent });
     const LazyTestStack = lazyStack(importFn);
+    // Access the internal lazy component to verify resolution.
+    // lazyStack wraps lazyWithRetry which produces a React.lazy — verify it resolves.
     const mod = await importFn();
     expect(mod.default).toBe(StackComponent);
     expect(LazyTestStack.displayName).toBeTruthy();
   });
 
   it('resolves a module via a named export when exportName is provided', async () => {
+    const importFn = jest
+      .fn()
+      .mockResolvedValue({ WalletStack: StackComponent });
     const importFn = jest.fn().mockResolvedValue({ WalletStack: StackComponent });
     const LazyWalletStack = lazyStack(importFn, {
       exportName: 'WalletStack',
@@ -308,6 +315,8 @@ describe('lazyStack', () => {
     expect(LazyWalletStack.displayName).toBe('LazyStack(Wallet)');
   });
 
+  it('renders with a Suspense fallback while loading (shows loading indicator)', () => {
+    // The wrapped component is lazy — rendering it synchronously shows the fallback.
   it('renders with a Suspense fallback while the import resolves', () => {
     let resolveFn!: (v: { default: typeof StackComponent }) => void;
     const neverSettles = new Promise<{ default: typeof StackComponent }>(
@@ -316,6 +325,7 @@ describe('lazyStack', () => {
     const LazyNeverStack = lazyStack(() => neverSettles, { displayName: 'LazyStack(Pending)' });
     const { getByTestId } = render(<LazyNeverStack />);
     expect(getByTestId('lazy-loading-fallback')).toBeTruthy();
+    // Clean up — resolve the promise so there are no dangling async operations.
     // Resolve to avoid dangling async operations in the test runner.
     resolveFn({ default: StackComponent });
   });

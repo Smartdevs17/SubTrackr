@@ -67,7 +67,12 @@ const GamificationScreen = lazyScreen(() =>
   import('../screens/GamificationScreen').then((m) => ({ default: m.GamificationScreen }))
 import { NavigationErrorBoundary } from './NavigationErrorBoundary';
 import { linkingConfig } from './linking';
+// HomeTab / SubscriptionStack is the landing tab — load it eagerly so the first
+// frame renders without a Suspense boundary flash.
+import { SubscriptionStack } from './modules';
 
+// All other stacks are loaded on-demand the first time the user navigates to
+// their tab (or prefetched after the first frame via prefetchModule below).
 // HomeTab / SubscriptionStack is the landing tab — load it eagerly so the first
 // frame renders without a Suspense boundary flash.
 import { SubscriptionStack } from './modules';
