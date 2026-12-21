@@ -27,7 +27,10 @@ module.exports = {
     '**/src/services/__tests__/multiProviderBillingClient.test.ts',
     '**/workers/src/jobs/iOS_widget_data/__tests__/**/*.test.ts',
     '**/workers/src/handlers/trial_window/__tests__/**/*.test.ts',
+    '**/workers/src/handlers/shared_payer/__tests__/**/*.test.ts',
     '**/apps/web/components/weekly_digest/__tests__/**/*.test.ts',
+    '**/apps/web/components/receipt_parser/__tests__/**/*.test.ts',
+    '**/apps/web/app/**/__tests__/**/*.test.ts',
     '**/apps/mobile/src/features/__tests__/**/*.test.ts',
     '**/apps/mobile/src/screens/**/*.test.ts',
   ],
@@ -62,3 +65,5 @@ module.exports = {
   },
   coverageReporters: ['text', 'lcov', 'json-summary'],
 };
+
+
