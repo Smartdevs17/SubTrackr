@@ -1,47 +1,40 @@
 ﻿/**
- * Goal tracker domain model.
+ * Goal tracker domain model (issue #2440).
  *
- * Tracks savings/budget goals with contribution events and progress metrics.
+ * The service owns goal lifecycle, timestamps, persistence-in-memory and
+ * observability. Every contribution decision is delegated to the single
+ * strategy catalogue in `packages/subscriptions/goal_tracker.ts`, so no
+ * contribution or progress rule is duplicated here.
  */
-export type GoalStatus = 'active' | 'completed' | 'archived';
+import {
+  GoalStrategyError,
+  calculateGoalProgress,
+  dispatchGoalContribution,
+  normalizeGoalDefinition,
+  type GoalContributionRequest,
+  type GoalDefinitionInput,
+  type GoalStrategyDecision,
+  type NormalizedGoalDefinition,
+  type GoalStrategyKind,
+  type SubscriptionGoal,
+  type SubscriptionGoalProgress,
+  type SubscriptionGoalStatus,
+} from '../../../packages/subscriptions/goal_tracker';
 
-export interface Goal {
-  id: string;
-  userId: string;
-  name: string;
-  targetAmountCents: number;
-  currentAmountCents: number;
-  currency: string;
-  deadline?: string;
-  status: GoalStatus;
-  createdAt: string;
-  updatedAt: string;
+export type GoalStatus = SubscriptionGoalStatus;
+
+export interface Goal extends SubscriptionGoal {
+  readonly createdAt: string;
+  readonly updatedAt: string;
 }
 
-export interface CreateGoalInput {
-  id: string;
-  userId: string;
-  name: string;
-  targetAmountCents: number;
-  currency?: string;
-  deadline?: string;
+export type CreateGoalInput = GoalDefinitionInput;
+
+export interface GoalContributionInput extends GoalContributionRequest {
+  readonly goalId: string;
 }
 
-export interface GoalContributionInput {
-  goalId: string;
-  amountCents: number;
-  occurredAt?: string;
-  note?: string;
-}
-
-export interface GoalProgress {
-  goalId: string;
-  targetAmountCents: number;
-  currentAmountCents: number;
-  remainingAmountCents: number;
-  percentComplete: number;
-  isComplete: boolean;
-}
+export type GoalProgress = SubscriptionGoalProgress;
 
 export interface GoalLogger {
   info(message: string, meta?: Record<string, unknown>): void;
@@ -52,9 +45,29 @@ export interface GoalMetrics {
   increment(name: string, value?: number, tags?: Record<string, string>): void;
 }
 
+export interface GoalTrace {
+  readonly event: 'goal_tracker.strategy.dispatched' | 'goal_tracker.contribution.rejected';
+  readonly goalId: string;
+  readonly strategy: GoalStrategyKind;
+  readonly at: string;
+  readonly reason?: string;
+}
+
+export interface GoalObservability {
+  logger?: GoalLogger;
+  metrics?: GoalMetrics;
+  trace?: (entry: GoalTrace) => void;
+}
+
+export type GoalTrackerErrorCode =
+  | 'INVALID_INPUT'
+  | 'NOT_FOUND'
+  | 'INVALID_STATE'
+  | 'UNSUPPORTED_STRATEGY';
+
 export class GoalTrackerError extends Error {
-  readonly code: 'INVALID_INPUT' | 'NOT_FOUND' | 'INVALID_STATE';
-  constructor(code: GoalTrackerError['code'], message: string) {
+  readonly code: GoalTrackerErrorCode;
+  constructor(code: GoalTrackerErrorCode, message: string) {
     super(message);
     this.code = code;
     this.name = 'GoalTrackerError';
@@ -68,26 +81,16 @@ function assertNonEmpty(value: unknown, field: string): string {
   return value.trim();
 }
 
-function assertPositiveCents(value: unknown, field: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
-    throw new GoalTrackerError('INVALID_INPUT', `${field} must be a positive integer (cents)`);
+function mapStrategyError(error: GoalStrategyError): GoalTrackerError {
+  switch (error.code) {
+    case 'UNSUPPORTED_STRATEGY':
+      return new GoalTrackerError('UNSUPPORTED_STRATEGY', error.message);
+    case 'INVALID_STATE':
+    case 'DEADLINE_PASSED':
+      return new GoalTrackerError('INVALID_STATE', error.message);
+    default:
+      return new GoalTrackerError('INVALID_INPUT', error.message);
   }
-  return value;
-}
-
-function normalizeCurrency(value: unknown): string {
-  const currency = (typeof value === 'string' ? value : 'USD').trim().toUpperCase();
-  if (!/^[A-Z]{3}$/.test(currency)) {
-    throw new GoalTrackerError('INVALID_INPUT', 'currency must be a 3-letter code');
-  }
-  return currency;
-}
-
-function normalizeDate(value: unknown, field: string): string {
-  const raw = assertNonEmpty(value, field);
-  const ms = Date.parse(raw);
-  if (Number.isNaN(ms)) throw new GoalTrackerError('INVALID_INPUT', `${field} must be an ISO-8601 date`);
-  return new Date(ms).toISOString();
 }
 
 export class GoalTracker {
@@ -95,54 +98,114 @@ export class GoalTracker {
   private readonly now: () => Date;
   private readonly logger?: GoalLogger;
   private readonly metrics?: GoalMetrics;
+  private readonly trace?: (entry: GoalTrace) => void;
 
-  constructor(options: { now?: () => Date; logger?: GoalLogger; metrics?: GoalMetrics } = {}) {
+  constructor(options: {
+    now?: () => Date;
+    logger?: GoalLogger;
+    metrics?: GoalMetrics;
+    trace?: (entry: GoalTrace) => void;
+  } = {}) {
     this.now = options.now ?? (() => new Date());
     this.logger = options.logger;
     this.metrics = options.metrics;
+    this.trace = options.trace;
   }
 
   createGoal(input: CreateGoalInput): Goal {
-    const id = assertNonEmpty(input.id, 'id');
-    if (this.goals.has(id)) throw new GoalTrackerError('INVALID_STATE', `goal ${id} already exists`);
+    let definition: NormalizedGoalDefinition;
+    try {
+      definition = normalizeGoalDefinition(input);
+    } catch (error) {
+      if (error instanceof GoalStrategyError) throw mapStrategyError(error);
+      throw error;
+    }
+    if (this.goals.has(definition.id)) {
+      throw new GoalTrackerError('INVALID_STATE', `goal ${definition.id} already exists`);
+    }
     const now = this.now().toISOString();
     const goal: Goal = {
-      id,
-      userId: assertNonEmpty(input.userId, 'userId'),
-      name: assertNonEmpty(input.name, 'name'),
-      targetAmountCents: assertPositiveCents(input.targetAmountCents, 'targetAmountCents'),
+      ...definition,
       currentAmountCents: 0,
-      currency: normalizeCurrency(input.currency),
-      deadline: input.deadline ? normalizeDate(input.deadline, 'deadline') : undefined,
       status: 'active',
       createdAt: now,
       updatedAt: now,
     };
     this.goals.set(goal.id, goal);
-    this.metrics?.increment('goal_tracker.created_total', 1, { currency: goal.currency });
-    this.logger?.info('goal_tracker.created', { goalId: goal.id, userId: goal.userId });
+    this.metrics?.increment('goal_tracker.created_total', 1, {
+      currency: goal.currency,
+      strategy: goal.strategy ?? 'standard',
+    });
+    this.logger?.info('goal_tracker.created', {
+      goalId: goal.id,
+      userId: goal.userId,
+      strategy: goal.strategy ?? 'standard',
+    });
     return { ...goal };
   }
 
   contribute(input: GoalContributionInput): Goal {
-    const goal = this.goals.get(assertNonEmpty(input.goalId, 'goalId'));
-    if (!goal) throw new GoalTrackerError('NOT_FOUND', `goal ${input.goalId} not found`);
-    if (goal.status !== 'active') throw new GoalTrackerError('INVALID_STATE', 'goal is not active');
-    const amount = assertPositiveCents(input.amountCents, 'amountCents');
-    if (input.occurredAt) normalizeDate(input.occurredAt, 'occurredAt');
-    goal.currentAmountCents += amount;
-    goal.updatedAt = this.now().toISOString();
-    if (goal.currentAmountCents >= goal.targetAmountCents) {
-      goal.status = 'completed';
-      this.metrics?.increment('goal_tracker.completed_total', 1, { currency: goal.currency });
-      this.logger?.info('goal_tracker.completed', { goalId: goal.id, userId: goal.userId });
+    const goalId = assertNonEmpty(input.goalId, 'goalId');
+    const goal = this.goals.get(goalId);
+    if (!goal) throw new GoalTrackerError('NOT_FOUND', `goal ${goalId} not found`);
+
+    const now = this.now().toISOString();
+    const context = { now: input.occurredAt ?? now };
+    let decision: GoalStrategyDecision;
+    try {
+      decision = dispatchGoalContribution(goal, input, context);
+    } catch (error) {
+      if (error instanceof GoalStrategyError) {
+        const mapped = mapStrategyError(error);
+        this.trace?.({
+          event: 'goal_tracker.contribution.rejected',
+          goalId,
+          strategy: goal.strategy ?? 'standard',
+          at: now,
+          reason: error.code,
+        });
+        this.logger?.warn('goal_tracker.contribution.rejected', {
+          goalId,
+          strategy: goal.strategy ?? 'standard',
+          code: mapped.code,
+        });
+        throw mapped;
+      }
+      throw error;
     }
-    this.metrics?.increment('goal_tracker.contribution_total', 1, { currency: goal.currency });
-    this.logger?.info('goal_tracker.contribution', {
-      goalId: goal.id,
-      amountCents: amount,
-      currentAmountCents: goal.currentAmountCents,
+
+    const wasCompleted = goal.status === 'completed';
+    goal.currentAmountCents = decision.currentAmountCents;
+    goal.status = decision.status;
+    goal.updatedAt = now;
+
+    const strategy = decision.strategy;
+    this.metrics?.increment('goal_tracker.dispatch_total', 1, {
+      strategy,
+      reason: decision.reason,
     });
+    this.trace?.({
+      event: 'goal_tracker.strategy.dispatched',
+      goalId,
+      strategy,
+      at: now,
+      reason: decision.reason,
+    });
+    this.metrics?.increment('goal_tracker.contribution_total', 1, {
+      currency: goal.currency,
+      strategy,
+    });
+    this.logger?.info('goal_tracker.contribution', {
+      goalId,
+      amountCents: decision.creditedAmountCents,
+      currentAmountCents: goal.currentAmountCents,
+      strategy,
+    });
+
+    if (goal.status === 'completed' && !wasCompleted) {
+      this.metrics?.increment('goal_tracker.completed_total', 1, { currency: goal.currency });
+      this.logger?.info('goal_tracker.completed', { goalId, userId: goal.userId, strategy });
+    }
     return { ...goal };
   }
 
@@ -153,25 +216,24 @@ export class GoalTracker {
 
   listByUser(userId: string): Goal[] {
     assertNonEmpty(userId, 'userId');
-    return [...this.goals.values()].filter((g) => g.userId === userId).map((g) => ({ ...g }));
+    return [...this.goals.values()]
+      .filter((goal) => goal.userId === userId)
+      .map((goal) => ({ ...goal }));
   }
 
   progress(goalId: string): GoalProgress {
     const goal = this.goals.get(goalId);
     if (!goal) throw new GoalTrackerError('NOT_FOUND', `goal ${goalId} not found`);
-    const remainingAmountCents = Math.max(0, goal.targetAmountCents - goal.currentAmountCents);
-    const percentComplete = Math.min(100, Math.round((goal.currentAmountCents / goal.targetAmountCents) * 10000) / 100);
-    return {
-      goalId: goal.id,
-      targetAmountCents: goal.targetAmountCents,
-      currentAmountCents: goal.currentAmountCents,
-      remainingAmountCents,
-      percentComplete,
-      isComplete: goal.status === 'completed' || goal.currentAmountCents >= goal.targetAmountCents,
-    };
+    return calculateGoalProgress(goal);
   }
 }
 
-export function createGoalTracker(options?: ConstructorParameters<typeof GoalTracker>[0]): GoalTracker {
+export function createGoalTracker(
+  options?: ConstructorParameters<typeof GoalTracker>[0]
+): GoalTracker {
   return new GoalTracker(options);
 }
+
+// One public surface for the strategy catalogue; callers never import a
+// second copy of the dispatch rules.
+export * from '../../../packages/subscriptions/goal_tracker';

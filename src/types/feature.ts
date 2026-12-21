@@ -107,6 +107,7 @@ export enum FeatureId {
   MULTI_CURRENCY = 'multi_currency',
   CRYPTO_INTEGRATION = 'crypto_integration',
   TEAM_COLLABORATION = 'team_collaboration',
+  HOUSEHOLD_BUNDLE = 'household_bundle',
   CUSTOM_REPORTS = 'custom_reports',
   API_ACCESS = 'api_access',
   PRIORITY_SUPPORT = 'priority_support',

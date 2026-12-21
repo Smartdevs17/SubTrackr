@@ -36,3 +36,18 @@ encoding, outcome (`compressed` / `identity` / `fallback`), skip reason, byte
 counts and duration. Counters are also mirrored into the existing
 `compressionMetrics` store used by `/metrics/compression`, and exposed
 separately via `gatewayCompressionPrometheusMetrics()`.
+
+## Export-bundle step-up (issue #2508)
+
+`export_bundle.ts` guards export routes with a signed, short-lived proof that
+is minted only after `PasskeyService` verifies a WebAuthn assertion. Register
+`createExportBundleStepUpMiddleware({ secret })` before the export handler. The
+middleware binds the proof to the authenticated user, requires the
+`export_bundle:read` scope, burns its nonce and attaches
+`getExportBundleStepUpContext(req)` for the handler.
+
+Missing proofs return `401 EXPORT_STEP_UP_MISSING`; invalid, expired, replayed,
+mis-scoped or wrong-subject proofs return `401 EXPORT_STEP_UP_INVALID` or
+`403 EXPORT_STEP_UP_FORBIDDEN`. `onEvent` and `getMetrics()` expose verified,
+rejected, missing, passthrough and replay-blocked outcomes with nonce hashes
+only. `backend/prisma/export_bundle` owns proof issuance and the audit trail.

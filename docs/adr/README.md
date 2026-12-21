@@ -1,4 +1,4 @@
-# Architecture Decision Records (ADRs)
+﻿# Architecture Decision Records (ADRs)
 
 This directory records the architecture and engineering decisions that shape SubTrackr.
 Each decision lives in its own numbered Markdown file, for example
@@ -10,6 +10,20 @@ Each decision lives in its own numbered Markdown file, for example
 | --- | --- | --- | --- |
 | [0001](0001-record-architecture-decisions.md) | Record Architecture Decisions | Accepted | 2026-11-23 |
 | [0002](0002-payment-retry-policy.md) | Payment Retry Policy | Accepted | 2026-12-18 |
+| [0003](0003-sms-reminder-operator-override.md) | SMS Reminders with Operator Override | Proposed | 2026-12-20 |
+
+## Feature decision records (this wave)
+
+- [iCal feed lazy-load + coalesced writes](iCal_feed/adr.md) - lazy render/cache and coalesced server writes for feed hot path.
+- [Receipt parser schema-aware cache](receipt_parser/adr.md) - schema-aware encoding + bounded memoization for receipt parsing.
+- [Shared payer Suspense boundary](shared_payer/adr.md) - inline fallback + coalesced hydration for shared payer resolution.
+- [Backup code set memoization](backup_code_set/adr.md) - per-block memoized generation with bounded cache and metrics.
+
+## Machine-readable feature decisions
+
+The per-region price change rollout decision is maintained as a typed record in
+[`price_change.ts`](price_change.ts), alongside its middleware usage notes in
+[`backend/src/middleware/price_change/README.md`](../../backend/src/middleware/price_change/README.md).
 
 ## Adding a new ADR
 
@@ -30,3 +44,5 @@ the replacing ADR from their `Status` line.
 - the ADR is missing any of `Title`, `Status`, `Date`, `Context`, `Decision` or `Consequences`;
 - the template's placeholder text is left unfilled;
 - an indexed ADR does not exist, or an accepted ADR is absent from the index.
+
+

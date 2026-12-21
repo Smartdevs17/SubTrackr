@@ -145,6 +145,18 @@ export function prefetchModule(name: string, importFn: () => Promise<unknown>) {
 }
 export { prefetchedModules };
 
+// ─── Route-level dynamic stack loading ───────────────────────────────────────
+//
+// Unlike lazyScreen (which lazy-loads individual screen components), lazyStack
+// lazy-loads an entire navigator stack. This keeps the initial JS bundle lean:
+// only the HomeTab stack is loaded at startup; all other stacks are fetched on
+// first navigation to their tab or as a prefetch after the first frame.
+//
+// Usage:
+//   const SettingsStack = lazyStack(() => import('../navigation/modules/SettingsStack'));
+//
+// The import must resolve to a module whose default export (or named export
+// matching `exportName`) is a React component (the stack navigator function).
 // ─── Route-level dynamic stack loading (issue #2212) ─────────────────────────
 //
 // Unlike lazyScreen (which lazy-loads individual screen components), lazyStack
@@ -171,6 +183,7 @@ export function lazyStack<T extends React.ComponentType<any>>(
       if (options.exportName && options.exportName in mod) {
         return { default: (mod as Record<string, T>)[options.exportName] };
       }
+      // Try the first exported value that looks like a component.
       const first = Object.values(mod).find(
         (v): v is T => typeof v === 'function' || (typeof v === 'object' && v !== null)
       );
