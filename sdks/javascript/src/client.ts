@@ -114,7 +114,11 @@ export class SubTrackrClient {
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw apiErrorFromBody(errorData, response.status, response.statusText || 'API request failed');
+      throw apiErrorFromBody(
+        errorData,
+        response.status,
+        response.statusText || 'API request failed'
+      );
     }
 
     const text = await response.text();

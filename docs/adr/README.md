@@ -10,6 +10,13 @@ Each decision lives in its own numbered Markdown file, for example
 | --- | --- | --- | --- |
 | [0001](0001-record-architecture-decisions.md) | Record Architecture Decisions | Accepted | 2026-11-23 |
 | [0002](0002-payment-retry-policy.md) | Payment Retry Policy | Accepted | 2026-12-18 |
+| [0003](0003-sms-reminder-operator-override.md) | SMS Reminders with Operator Override | Proposed | 2026-12-20 |
+
+## Machine-readable feature decisions
+
+The per-region price change rollout decision is maintained as a typed record in
+[`price_change.ts`](price_change.ts), alongside its middleware usage notes in
+[`backend/src/middleware/price_change/README.md`](../../backend/src/middleware/price_change/README.md).
 
 ## Adding a new ADR
 

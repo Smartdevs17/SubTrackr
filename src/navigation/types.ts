@@ -62,6 +62,9 @@ export type WalletStackParamList = {
   CryptoPayment: { subscriptionId?: string } | undefined;
   InvoiceList: undefined;
   InvoiceDetail: { id: string };
+  GDPRSettings: undefined;
+  Settings: undefined;
+  AccountAccess: undefined;
   InvoiceCustomization: undefined;
   InvoiceMarketplace: undefined;
   InvoiceAnalytics: undefined;

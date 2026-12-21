@@ -10,10 +10,14 @@ import type {
 } from '../../../src/types/dunningABTest';
 import type { DunningStage } from '../../../src/types/dunning';
 
-const now = (): number => Date.now();
+export interface Clock {
+  now(): number;
+}
 
-const createId = (prefix: string): string =>
-  `${prefix}_${now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+const systemClock: Clock = { now: () => Date.now() };
+
+const createId = (prefix: string, timestamp: number): string =>
+  `${prefix}_${timestamp.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
 export class DunningEmailSequenceService {
   private sequences = new Map<string, DunningEmailSequence>();
@@ -22,6 +26,12 @@ export class DunningEmailSequenceService {
   private assignments = new Map<string, DunningABTestAssignment[]>();
   private deliveryLogs: DunningEmailDeliveryLog[] = [];
 
+  constructor(private readonly clock: Clock = systemClock) {}
+
+  private createId(prefix: string): string {
+    return createId(prefix, this.clock.now());
+  }
+
   // ── Email Sequence Management ───────────────────────────────────────────
 
   createSequence(input: {
@@ -29,8 +39,8 @@ export class DunningEmailSequenceService {
     stages: Omit<DunningSequenceStage, 'fallbackVariantId'>[];
     fallbackVariantIds: Record<DunningStage, string>;
   }): DunningEmailSequence {
-    const id = createId('seq');
-    const ts = now();
+    const ts = this.clock.now();
+    const id = createId('seq', ts);
 
     const stages: DunningSequenceStage[] = input.stages.map((stage) => ({
       ...stage,
@@ -57,7 +67,7 @@ export class DunningEmailSequenceService {
     const updated: DunningEmailSequence = {
       ...existing,
       ...updates,
-      updatedAt: now(),
+      updatedAt: this.clock.now(),
     };
 
     this.sequences.set(id, updated);
@@ -91,8 +101,8 @@ export class DunningEmailSequenceService {
     stage: DunningStage;
     weight?: number;
   }): DunningEmailVariant {
-    const id = createId('var');
-    const ts = now();
+    const ts = this.clock.now();
+    const id = createId('var', ts);
 
     const variant: DunningEmailVariant = {
       id,
@@ -117,7 +127,7 @@ export class DunningEmailSequenceService {
     const updated: DunningEmailVariant = {
       ...existing,
       ...updates,
-      updatedAt: now(),
+      updatedAt: this.clock.now(),
     };
 
     this.variants.set(id, updated);
@@ -146,8 +156,8 @@ export class DunningEmailSequenceService {
     stage: DunningStage;
     variantIds: string[];
   }): DunningABTest {
-    const id = createId('abt');
-    const ts = now();
+    const ts = this.clock.now();
+    const id = createId('abt', ts);
     const variants = input.variantIds
       .map((vid) => this.variants.get(vid))
       .filter((v): v is DunningEmailVariant => v !== undefined);
@@ -180,8 +190,8 @@ export class DunningEmailSequenceService {
     const updated: DunningABTest = {
       ...test,
       status: 'running',
-      startedAt: now(),
-      updatedAt: now(),
+      startedAt: this.clock.now(),
+      updatedAt: this.clock.now(),
     };
 
     this.abTests.set(testId, updated);
@@ -195,7 +205,7 @@ export class DunningEmailSequenceService {
     const updated: DunningABTest = {
       ...test,
       status: 'paused',
-      updatedAt: now(),
+      updatedAt: this.clock.now(),
     };
 
     this.abTests.set(testId, updated);
@@ -213,9 +223,9 @@ export class DunningEmailSequenceService {
     const updated: DunningABTest = {
       ...test,
       status: 'completed',
-      completedAt: now(),
+      completedAt: this.clock.now(),
       winningVariantId: bestVariant,
-      updatedAt: now(),
+      updatedAt: this.clock.now(),
     };
 
     this.abTests.set(testId, updated);
@@ -258,11 +268,11 @@ export class DunningEmailSequenceService {
     }
 
     const assignment: DunningABTestAssignment = {
-      id: createId('assign'),
+      id: this.createId('assign'),
       testId,
       subscriberId,
       variantId: selectedVariant.id,
-      assignedAt: now(),
+      assignedAt: this.clock.now(),
     };
 
     const assignments = this.assignments.get(testId) ?? [];
@@ -307,8 +317,8 @@ export class DunningEmailSequenceService {
   logDelivery(log: Omit<DunningEmailDeliveryLog, 'id' | 'sentAt'>): DunningEmailDeliveryLog {
     const entry: DunningEmailDeliveryLog = {
       ...log,
-      id: createId('elog'),
-      sentAt: now(),
+      id: this.createId('elog'),
+      sentAt: this.clock.now(),
     };
 
     this.deliveryLogs.push(entry);
