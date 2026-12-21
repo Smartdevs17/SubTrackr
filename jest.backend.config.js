@@ -29,6 +29,7 @@ module.exports = {
     '**/workers/src/jobs/iOS_widget_data/__tests__/**/*.test.ts',
     '**/workers/src/handlers/trial_window/__tests__/**/*.test.ts',
     '**/apps/web/components/weekly_digest/__tests__/**/*.test.ts',
+    '**/apps/web/components/account_recovery_kit/__tests__/**/*.test.ts',
     '**/apps/mobile/src/features/__tests__/**/*.test.ts',
     '**/apps/mobile/src/screens/**/*.test.ts',
   ],
