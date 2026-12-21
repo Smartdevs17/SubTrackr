@@ -19,6 +19,7 @@ module.exports = {
     '**/workers/src/**/__tests__/**/*.test.ts',
     '**/packages/categorization/**/__tests__/**/*.test.ts',
     '**/ml-service/app/**/__tests__/**/*.test.ts',
+    '**/apps/mobile/src/features/billing_cadence/__tests__/**/*.test.ts',
     '**/apps/web/app/snooze_token/__tests__/**/*.test.ts',
     '**/apps/web/app/**/__tests__/**/*.test.ts',
     '**/apps/web/components/connected_account/__tests__/**/*.test.ts',
