@@ -148,7 +148,7 @@
     "@react-native-community/cli": "^21.1.2",
     "@react-native/jest-preset": "0.89.1",
     "@semantic-release/changelog": "^7.0.0",
-    "@semantic-release/commit-analyzer": "^13.0.1",
+    "@semantic-release/commit-analyzer": "^14.0.0",
     "@semantic-release/git": "^11.0.1",
     "@semantic-release/github": "^13.0.0",
     "@semantic-release/npm": "^13.2.0",
