@@ -156,7 +156,7 @@
     "@semantic-release/commit-analyzer": "^14.0.0",
     "@semantic-release/git": "^11.0.1",
     "@semantic-release/github": "^13.0.0",
-    "@semantic-release/npm": "^13.2.0",
+    "@semantic-release/npm": "^14.0.1",
     "@semantic-release/release-notes-generator": "^15.0.1",
     "@size-limit/file": "^14.3.0",
     "@testing-library/react-native": "^14.1.1",
