@@ -18,6 +18,7 @@ Each decision lives in its own numbered Markdown file, for example
 - [Receipt parser schema-aware cache](receipt_parser/adr.md) - schema-aware encoding + bounded memoization for receipt parsing.
 - [Shared payer Suspense boundary](shared_payer/adr.md) - inline fallback + coalesced hydration for shared payer resolution.
 - [Backup code set memoization](backup_code_set/adr.md) - per-block memoized generation with bounded cache and metrics.
+- [Quiet hours rule lazy-load + incremental cache](quiet_hours_rule/adr.md) - lazy per-key rule loading with versioned deltas, singleflight and LRU bounds.
 
 ## Machine-readable feature decisions
 
