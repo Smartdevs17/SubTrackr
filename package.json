@@ -144,7 +144,7 @@
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "@config-plugins/detox": "^11.0.0",
-    "@expo/cli": "^58.1.26",
+    "@expo/cli": "^59.0.5",
     "@react-native-community/cli": "^21.1.2",
     "@react-native/jest-preset": "0.89.1",
     "@semantic-release/changelog": "^8.0.0",
