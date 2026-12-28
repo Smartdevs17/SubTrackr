@@ -98,3 +98,94 @@ describe('audit - createAuditLogService', () => {
     expect(logs).toContain('audit.integrity.ok');
   });
 });
+
+
+describe('audit - append-only batched flush (#2263)', () => {
+  it('buffers records below batchSize and auto-flushes as a single batch on threshold', async () => {
+    const store = createInMemoryAuditStore();
+    const audit = createAuditLogService({
+      store,
+      batch: { batchSize: 3, maxFlushChunkSize: 3 },
+    });
+
+    const r1 = await audit.record(EV({ actor: 'admin:1' }));
+    const r2 = await audit.record(EV({ actor: 'admin:2', action: 'key.rotate' }));
+    expect(r1.persisted).toBe(false);
+    expect(r1.buffered).toBe(true);
+    expect(r2.pendingCount).toBe(2);
+    expect((await store.loadAll()).length).toBe(0);
+
+    const r3 = await audit.record(EV({ actor: 'admin:3', action: 'user.suspend' }));
+    expect(r3.persisted).toBe(true);
+    expect(r3.pendingCount).toBe(0);
+    expect(store.batchWriteCount()).toBe(1);
+    expect(audit.persistedCount()).toBe(3);
+
+    const report = await audit.verifyIntegrity();
+    expect(report.valid).toBe(true);
+    expect(report.entriesChecked).toBe(3);
+  });
+
+  it('rejects overflow before sealing so sequence numbers never have gaps', async () => {
+    const store = createInMemoryAuditStore();
+    const audit = createAuditLogService({
+      store,
+      batch: { batchSize: 2, maxBufferSize: 2 },
+    });
+
+    await audit.enqueue(EV({ actor: 'admin:1' }));
+    await audit.enqueue(EV({ actor: 'admin:2' }));
+    await expect(audit.enqueue(EV({ actor: 'admin:3' }))).rejects.toMatchObject({
+      code: 'BUFFER_OVERFLOW',
+    });
+
+    await audit.flush();
+    const resumed = await audit.record(EV({ actor: 'admin:3' }));
+    expect(resumed.entry.seq).toBe(3);
+    expect((await audit.verifyIntegrity()).valid).toBe(true);
+  });
+
+  it('retains unpersisted tail on partial sequential store failure and recovers cleanly', async () => {
+    const rows: SealedAuditEntry[] = [];
+    let failOnSecond = true;
+    const partialStore: AuditStore = {
+      append: async (entry) => {
+        if (failOnSecond && entry.seq === 2) {
+          failOnSecond = false;
+          throw new Error('temporary I/O stall');
+        }
+        rows.push({ ...entry });
+      },
+      loadAll: async () => rows.map((e) => ({ ...e })),
+    };
+
+    const audit = createAuditLogService({
+      store: partialStore,
+      batch: { batchSize: 10, maxFlushChunkSize: 3 },
+    });
+    await audit.enqueue(EV({ actor: 'admin:1' }));
+    await audit.enqueue(EV({ actor: 'admin:2' }));
+    await audit.enqueue(EV({ actor: 'admin:3' }));
+
+    await expect(audit.flush()).rejects.toMatchObject({ code: 'FLUSH_FAILED' });
+    expect(rows.map((r) => r.seq)).toEqual([1]);
+    expect(audit.pendingCount()).toBe(2);
+
+    const retry = await audit.flush();
+    expect(retry.flushed).toBe(2);
+    expect(rows.map((r) => r.seq)).toEqual([1, 2, 3]);
+    expect((await audit.verifyIntegrity()).valid).toBe(true);
+  });
+
+  it('flushes remaining buffered entries on close() and blocks further writes', async () => {
+    const store = createInMemoryAuditStore();
+    const audit = createAuditLogService({ store, batch: { batchSize: 5 } });
+    await audit.enqueue(EV({ actor: 'admin:1' }));
+    const closeRes = await audit.close();
+    expect(closeRes.flushed).toBe(1);
+    expect(audit.isClosed()).toBe(true);
+    await expect(audit.record(EV({ actor: 'admin:2' }))).rejects.toMatchObject({
+      code: 'WRITER_CLOSED',
+    });
+  });
+});
