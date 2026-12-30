@@ -183,7 +183,7 @@
     "react-test-renderer": "^19.3.1",
     "semantic-release": "^26.0.3",
     "size-limit": "^14.3.0",
-    "ts-jest": "^29.4.15",
+    "ts-jest": "^29.4.16",
     "tsx": "^4.23.16",
     "typechain": "^8.3.2",
     "typescript": "~5.8.3"
