@@ -8,7 +8,7 @@ fastapi>=0.168.5
 uvicorn[standard]>=0.55.0
 onnxruntime>=1.32.0
 onnxruntime-gpu>=1.32.0; platform_system == "Linux"
-numpy>=2.5.5
+numpy>=2.6.0
 pydantic>=2.14.4
 torch>=2.16.0
 torchvision>=0.29.2
